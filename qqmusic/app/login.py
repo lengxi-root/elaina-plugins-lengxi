@@ -71,6 +71,15 @@ async def login_status(event, match):
     await _reply(event, '\n'.join(lines), buttons=_BTN)
 
 
+@handler(r'^音乐扫码登录$', name='音乐扫码登录-私聊引导', desc='群聊中提示请私聊扫码登录', group_only=True, event_types=MESSAGE_TYPES | {INTERACTION_CREATE})
+async def scan_login_group_hint(event, match):
+    await _reply(
+        event,
+        f'<@{event.user_id}> 扫码登录涉及个人账号安全，二维码不适合发在群聊里\n'
+        '请私聊我发送「音乐扫码登录」完成扫码',
+    )
+
+
 @handler(r'^音乐扫码登录$', name='音乐扫码登录', desc='扫码登录QQ音乐', direct_only=True, event_types=MESSAGE_TYPES | {INTERACTION_CREATE})
 async def scan_login(event, match):
     uid = str(event.user_id)
