@@ -28,7 +28,7 @@ __plugin_meta__ = {
     "name": "AstrBot 基座",
     "author": "冷曦",
     "description": "AstrBot 插件适配基座: 直接运行 AstrBot 框架插件 (可加载其插件与配置项)",
-    "version": "2.0.3",
+    "version": "2.0.4",
     "github": "https://github.com/lengxi-root/elaina-plugins-lengxi",
     "homepage": "https://github.com/AstrBotDevs/AstrBot",
     "license": "AGPL-3.0",
@@ -45,10 +45,8 @@ _DEFAULT_CONFIG = {
     # 发图是否优先用官机 markdown 直链 (True: 先 markdown, 失败回退富媒体;
     #                                   False: 直接走 QQ 原生富媒体, 不用 markdown)
     "image_as_markdown": True,
-    # markdown 发图用哪个图床桶 (复用框架「图床服务」模块):
-    #   nature(王者荣耀 COS 桶, 密钥内置免配置) / chatglm / ukaka / xingye(均免费) /
-    #   cos / bilibili / qq_channel (需先在框架图床模块填密钥)
-    "image_host": "nature",
+    # 默认按框架「图床服务」模块中已启用的图床优先级上传。
+    "image_host": "auto",
     # 安装插件依赖时的 pip 源: auto(多镜像兜底) / official(原站 pypi.org) / 或某镜像 URL
     "pip_index": "auto",
     # 各 app 的配置覆盖, 形如 {"astrbot_plugin_xxx": {"key": "value"}}
@@ -64,7 +62,7 @@ _CONFIG_COMMENTS = {
     "appid": "主动推送/订阅用哪个机器人的 appid (多 bot 时建议填, 留空=自动选第一个)",
     "allow_user_subscribe": "是否允许普通群成员订阅 (false=群内仅主人/私聊任何人; true=群内任何人)",
     "image_as_markdown": "发图是否优先用官机 markdown 直链 (false=直接走 QQ 原生富媒体)",
-    "image_host": "markdown 发图用的图床桶 (nature=王者荣耀COS免配置 / chatglm / ukaka / xingye / cos / bilibili / qq_channel)",
+    "image_host": "markdown 发图用的图床 (auto=按框架优先级 / ukaka / cos / bilibili / qq_channel)",
     "pip_index": "安装插件依赖的 pip 源 (auto=多镜像兜底 / official=原站 / 镜像URL)",
     "apps": "各被适配插件的配置覆盖, 形如 {插件名: {配置项: 值}}",
     "command_prefixes": "每个插件的指令前缀 (防冲突), 形如 {插件名: 前缀}; 留空=无前缀",
@@ -116,6 +114,9 @@ def _setup():
     except Exception as e:
         log.warning(f"[astr基座] 读取配置失败, 使用默认: {e}")
         config = dict(_DEFAULT_CONFIG)
+    if config.get("image_host") in ("nature", "xingye", "chatglm"):
+        config["image_host"] = "auto"
+        ctx.save_config(config, comments=_CONFIG_COMMENTS)
     bridge.set_config(config)
 
     # 2) 数据根目录 (StarTools.get_data_dir 用)

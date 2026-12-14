@@ -131,15 +131,13 @@ async def _prepare_image(sender, image):
     return data, w, h
 
 
-# ---- 图床: image_host 选其一 -> (上传方法, 可用性检查, 是否需密钥) ----
+# ---- 图床: 上传方法和可选的免密图床启用检查 ----
 _IMAGE_HOSTS = {
-    "nature": ("upload_nature", "is_nature_available", False),
-    "chatglm": ("upload_chatglm", "is_chatglm_available", False),
-    "ukaka": ("upload_ukaka", "is_ukaka_available", False),
-    "xingye": ("upload_xingye", "is_xingye_available", False),
-    "cos": ("upload_cos", "is_cos_available", True),
-    "bilibili": ("upload_bilibili", "is_bilibili_available", True),
-    "qq_channel": ("upload_qq", "is_qq_available", True),
+    "auto": ("upload_any", None),
+    "ukaka": ("upload_ukaka", "is_ukaka_available"),
+    "cos": ("upload_cos", None),
+    "bilibili": ("upload_bilibili", None),
+    "qq_channel": ("upload_qq", None),
 }
 
 
@@ -151,7 +149,7 @@ def _host_url(r):
     return None
 
 
-async def _host_image(img_bytes: bytes):
+async def _host_image(img_bytes: bytes, sender=None):
     """按 image_host 上传到框架图床, 返回直链或 None。"""
     if not isinstance(img_bytes, bytes):
         return None
@@ -159,12 +157,12 @@ async def _host_image(img_bytes: bytes):
     if not hosting:
         log.warning("[astr基座] 跳过 markdown 发图: 框架未加载「图床服务」模块")
         return None
-    provider = (state._CONFIG.get("image_host") or "nature").strip()
+    provider = (state._CONFIG.get("image_host") or "auto").strip()
     if provider not in _IMAGE_HOSTS:
-        provider = "nature"
-    method_name, avail_name, needs_secret = _IMAGE_HOSTS[provider]
+        provider = "auto"
+    method_name, avail_name = _IMAGE_HOSTS[provider]
     try:
-        if not needs_secret:  # 免密钥图床: 既已选用, 框架未开则运行时开启
+        if avail_name:  # 免密钥图床: 既已选用, 框架未开则运行时开启
             avail = getattr(hosting, avail_name, None)
             if callable(avail) and not avail():
                 cfg = getattr(hosting, "_cfg", None)
@@ -173,7 +171,11 @@ async def _host_image(img_bytes: bytes):
         method = getattr(hosting, method_name, None)
         if method is None:
             return None
-        if provider == "cos":
+        if provider == "auto":
+            r = await method(
+                img_bytes, sender=sender, token_manager=getattr(sender, "_token_mgr", None)
+            )
+        elif provider == "cos":
             import time
 
             r = await method(
@@ -185,7 +187,7 @@ async def _host_image(img_bytes: bytes):
             r = await method(img_bytes)
         url = _host_url(r)
         if url:
-            log.info(f"[astr基座] 图床[{provider}]上传成功: {url}")
+            log.info(f"[astr基座] 图床[{provider}]上传成功")
         elif isinstance(r, tuple):
             log.warning(
                 f"[astr基座] 图床[{provider}]上传失败: {r[1] if len(r) > 1 else r}"
@@ -266,7 +268,7 @@ async def _send_one_image(
             else None
         )
         if url is None and isinstance(data, bytes):
-            url = await _host_image(data)
+            url = await _host_image(data, sender)
         if url and w and h:
             md = (
                 f"{caption}\n![图片 #{w}px #{h}px]({url})".strip()

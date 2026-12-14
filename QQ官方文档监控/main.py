@@ -21,7 +21,7 @@ __plugin_meta__ = {
     "name": "QQ 官方文档更新监控",
     "author": "ElainaBot",
     "description": "全量监控 QQ 官方文档，以页面链接与差异图片通知主人及订阅群，优先共享 PIL 渲染",
-    "version": "2.1.3",
+    "version": "2.1.4",
     "homepage": "https://bot.q.qq.com/wiki/",
     "license": "MIT",
 }
@@ -104,6 +104,13 @@ async def _send_target(target: Target, message: str):
                 media={"file_info": file_info},
                 skip_suffix=True,
             )
+        # 要求 QQ 确认图片转存成功，避免只接收 Markdown 就将图片标记为已送达。
+        return await send(
+            target.target_id,
+            message,
+            skip_suffix=True,
+            force_verify_image_resource=True,
+        )
     return await send(target.target_id, message, skip_suffix=True)
 
 

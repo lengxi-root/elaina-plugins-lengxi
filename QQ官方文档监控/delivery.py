@@ -52,7 +52,12 @@ def queue_report(state: dict) -> DeliveryReport:
         if batch.get("unassigned"):
             report.errors[f"batch:{batch['id']}"] = "暂无主人或订阅群，等待通知目标"
         for key, target in batch["targets"].items():
-            remaining = len(batch["messages"]) - target["next_part"] + image_pending
+            # 首次出图前未知图片数，补发时图片已有各自的消息位置。
+            remaining = (
+                len(batch["messages"])
+                - target["next_part"]
+                + (image_pending and "image_start" not in batch)
+            )
             if remaining:
                 report.pending_targets += 1
                 report.pending_parts += remaining
@@ -165,20 +170,22 @@ class DeliveryQueue:
                 except Exception as exc:
                     batch["image_error"] = f"{type(exc).__name__}: {exc}"[:1000]
                 else:
-                    batch["messages"].extend(images)
+                    start = batch.setdefault("image_start", len(batch["messages"]))
+                    batch["messages"][start:] = images
                     batch["image_pending"] = False
                     batch.pop("image_error", None)
-                    batch.pop("image_changes", None)
-                    batch.pop("image_uploads", None)
-                # 链接先发、图片失败后补发；原始差异在上传成功前一直保留。
+                # 保留差异和上传缓存直到整批送达，重试时可以替换过期直链。
                 await persist()
+            send_limit = len(batch["messages"])
+            if batch.get("image_pending"):
+                send_limit = batch.get("image_start", send_limit)
             for key, progress in batch["targets"].items():
                 if key in blocked:
                     continue
                 target = Target(
                     progress["kind"], progress["appid"], progress["target_id"]
                 )
-                while progress["next_part"] < len(batch["messages"]):
+                while progress["next_part"] < send_limit:
                     if self._last_send_at is not None:
                         delay = self.interval - (
                             asyncio.get_running_loop().time() - self._last_send_at
@@ -199,6 +206,11 @@ class DeliveryQueue:
                     progress["error"] = error
                     if error:
                         blocked.add(key)
+                        if progress["next_part"] >= batch.get(
+                            "image_start", send_limit
+                        ):
+                            # 下轮重新校验图床，已成功的目标和分段不回退。
+                            batch["image_pending"] = True
                     else:
                         progress["next_part"] += 1
                         sent += 1
@@ -206,7 +218,10 @@ class DeliveryQueue:
                     await persist()
                     if error:
                         break
-                if batch.get("image_pending"):
+                if batch.get("image_pending") and (
+                    "image_start" not in batch
+                    or progress["next_part"] < len(batch["messages"])
+                ):
                     blocked.add(key)
             if not batch.get("image_pending") and all(
                 target["next_part"] >= len(batch["messages"])

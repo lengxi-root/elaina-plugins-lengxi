@@ -101,7 +101,12 @@ def load_state(path: str | Path) -> dict:
             ]
         if "image_pending" in batch and type(batch["image_pending"]) is not bool:
             raise ValueError("文档图片推送状态损坏，停止检查以免丢失通知")
-        if batch.get("image_pending"):
+        if "image_start" in batch and (
+            type(batch["image_start"]) is not int
+            or not 0 < batch["image_start"] < len(batch["messages"])
+        ):
+            raise ValueError("文档图片起始位置损坏，停止检查以免重复发送")
+        if batch.get("image_pending") or "image_start" in batch:
             changes = batch.get("image_changes")
             if (
                 not isinstance(changes, list)

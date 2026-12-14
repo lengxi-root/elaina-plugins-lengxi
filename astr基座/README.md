@@ -62,7 +62,7 @@ astr基座/
 | `appid` | 主动推送/订阅用哪个机器人的 appid（多 bot 时建议填，留空=自动选第一个） |
 | `allow_user_subscribe` | 是否允许普通群成员订阅（false=群内仅主人/私聊任何人） |
 | `image_as_markdown` | 发图是否优先用官机 markdown 直链（false=直接走 QQ 原生富媒体） |
-| `image_host` | markdown 发图用的图床桶（nature=免配置 / chatglm / ukaka / xingye / cos / bilibili / qq_channel） |
+| `image_host` | Markdown 发图默认用 `auto`，按框架优先级尝试已启用的图床，全部失败后回退到 QQ 原生富媒体。也可指定 ukaka、cos、bilibili 或 qq_channel。 |
 | `pip_index` | 安装插件依赖的 pip 源（auto=多镜像兜底 / official / 镜像URL） |
 | `command_prefixes` | `{插件目录名: 指令前缀}`，给某插件所有指令加前缀，避免冲突 |
 | `disabled_apps` | 停用的插件目录名列表（不加载、不注册指令） |

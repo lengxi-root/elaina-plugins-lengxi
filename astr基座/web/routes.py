@@ -902,10 +902,8 @@ async def handle_save_config(request):
 
 # 图床桶选项 (复用框架「图床服务」模块)
 _IMAGE_HOST_OPTIONS = [
-    {"value": "nature", "label": "王者荣耀 COS 桶 (sgame, 密钥内置免配置)"},
-    {"value": "chatglm", "label": "智谱 ChatGLM (免费)"},
+    {"value": "auto", "label": "自动（按框架图床优先级）"},
     {"value": "ukaka", "label": "Ukaka (免费)"},
-    {"value": "xingye", "label": "星野 (免费)"},
     {"value": "cos", "label": "腾讯云 COS (需图床模块填 secret)"},
     {"value": "bilibili", "label": "B站 (需图床模块填 cookie)"},
     {"value": "qq_channel", "label": "QQ频道 (需图床模块填 channel_id)"},
@@ -950,8 +948,8 @@ _BASE_SETTINGS = [
         "key": "image_host",
         "type": "select",
         "title": "图床桶 (markdown 发图用)",
-        "desc": "markdown 发图时上传到哪个图床。默认王者荣耀 COS 桶 (密钥内置, 免配置)。免费图床会自动启用; 选 COS/B站/QQ频道需先在框架「图床服务」模块填好密钥。",
-        "default": "nature",
+        "desc": "自动模式按框架「图床服务」中的优先级尝试已启用的图床。全部失败时回退到 QQ 原生富媒体。",
+        "default": "auto",
         "options": _IMAGE_HOST_OPTIONS,
     },
     {
