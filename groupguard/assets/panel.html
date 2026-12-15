@@ -4,6 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>群管中心</title>
+  <script data-elaina-theme-bridge>
+  try{
+    const theme=window.parent!==window&&window.parent.ElainaWebPanelTheme;
+    if(theme)theme.bind(document.documentElement,{variables:[],schemeAttributes:['data-theme'],map:{
+      '--host-bg':'--bg','--host-bg2':'--bg2','--host-bg3':'--bg3','--host-float':'--bg-float',
+      '--host-text':'--text','--host-text2':'--text2','--host-text3':'--text3','--host-border':'--border',
+      '--host-accent':'--accent','--host-accent-hover':'--accent-hover','--host-accent-light':'--accent-light',
+      '--host-accent-soft':'--accent-soft','--host-success':'--success','--host-danger':'--danger',
+      '--host-warning':'--warning','--host-info':'--info'
+    }});
+  }catch(_){}
+  </script>
   <link rel="stylesheet" href="/api/ext/groupguard/assets/panel.css">
   <link rel="stylesheet" href="/api/ext/groupguard/assets/message-markdown.css">
   <link rel="stylesheet" href="/api/ext/groupguard/assets/template-preview.css">

@@ -80,17 +80,6 @@ let welcomeDirty = false;
 let templateVariablesOpen = false;
 const sidebarMedia = window.matchMedia('(max-width:900px)');
 
-try{
-  const theme=window.parent!==window&&window.parent.ElainaWebPanelTheme;
-  if(theme)theme.bind(document.documentElement,{variables:[],schemeAttributes:['data-theme'],map:{
-    '--host-bg':'--bg','--host-bg2':'--bg2','--host-bg3':'--bg3','--host-float':'--bg-float',
-    '--host-text':'--text','--host-text2':'--text2','--host-text3':'--text3','--host-border':'--border',
-    '--host-accent':'--accent','--host-accent-hover':'--accent-hover','--host-accent-light':'--accent-light',
-    '--host-accent-soft':'--accent-soft','--host-success':'--success','--host-danger':'--danger',
-    '--host-warning':'--warning','--host-info':'--info'
-  }});
-}catch(_){}
-
 const templatePreview = createTemplatePreview({readTemplate:()=>formTemplate({preview:true}),getBot:currentBotData,getGroup:()=>dashboard?.group,variableGroups:TEMPLATE_VARIABLE_GROUPS});
 
 function esc(value){return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))}

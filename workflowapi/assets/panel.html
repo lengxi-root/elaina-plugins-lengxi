@@ -4,6 +4,20 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>工作流API</title>
+<script data-elaina-theme-bridge>
+try{
+  const theme=window.parent!==window&&window.parent.ElainaWebPanelTheme;
+  if(theme){
+    theme.bind(document.documentElement,{variables:[],map:{
+      '--bg':'--bg','--card':['--bg-float','--bg2'],'--bd':'--border','--tx':'--text',
+      '--mut':'--text3','--pri':'--accent','--pri2':'--accent-hover','--ok':'--success',
+      '--dl':'--danger','--warning':'--warning','--info':'--info','--accent-light':'--accent-light',
+      '--code':['--bg3','--bg2'],'--canvas':'--bg2','--dotc':'--border'
+    }});
+    document.documentElement.style.setProperty('--grad','linear-gradient(135deg,var(--pri),var(--accent-light))');
+  }
+}catch(e){}
+</script>
 <style>
   :root{--bg:#eef1f8;--card:#fff;--bd:#e3e6ee;--tx:#2b2f38;--mut:#8a92a6;--pri:#4f6ef7;--pri2:#3d5ae0;--ok:#16a34a;--dl:#ef4444;--warning:#f59e0b;--info:#3b82f6;--accent-light:#7c8cff;--code:#f3f5fb;--canvas:#e9ecf5;--dotc:#d3d8e6;--grad:linear-gradient(135deg,#5a78ff,#7c5cff);--sh1:0 1px 2px rgba(22,28,45,.06);--sh2:0 6px 18px rgba(22,28,45,.10);--sh3:0 24px 60px rgba(15,18,28,.38);}
   @media(prefers-color-scheme:dark){:root{--bg:#13161d;--card:#1f2330;--bd:#2e3445;--tx:#e6e9f0;--mut:#8a92a6;--code:#161a23;--canvas:#0f1218;--dotc:#262c3a;--grad:linear-gradient(135deg,#4f6ef7,#7c5cff);--sh1:0 1px 2px rgba(0,0,0,.3);--sh2:0 6px 18px rgba(0,0,0,.4);--sh3:0 24px 60px rgba(0,0,0,.6);}}
@@ -260,21 +274,6 @@ function icon(t){ return ICONS[t]||''; }
 // 节点主题色：统一引用框架主题变量，不再使用各自写死的颜色
 const NODE_COLOR={trigger:'var(--ok)',api:'var(--pri)',condition:'var(--warning)',reply:'var(--accent-light)',set_var:'var(--info)',delay:'var(--mut)'};
 function nodeColor(t){ return NODE_COLOR[t]||'var(--pri)'; }
-(function(){
-  try{
-    const theme=window.parent!==window&&window.parent.ElainaWebPanelTheme;
-    if(theme){
-      theme.bind(document.documentElement,{variables:[],map:{
-        '--bg':'--bg','--card':['--bg-float','--bg2'],'--bd':'--border','--tx':'--text',
-        '--mut':'--text3','--pri':'--accent','--pri2':'--accent-hover','--ok':'--success',
-        '--dl':'--danger','--warning':'--warning','--info':'--info','--accent-light':'--accent-light',
-        '--code':['--bg3','--bg2'],'--canvas':'--bg2','--dotc':'--border'
-      }});
-      document.documentElement.style.setProperty('--grad','linear-gradient(135deg,var(--pri),var(--accent-light))');
-    }
-  }catch(e){}
-})();
-
 async function boot(){
   const [cfg, meta] = await Promise.all([api('/config','GET'), api('/meta','GET')]);
   if(cfg.success) DATA = cfg.data;

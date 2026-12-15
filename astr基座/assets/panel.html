@@ -4,6 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AstrBot 基座</title>
+<script data-elaina-theme-bridge>
+try{
+  const theme=window.parent!==window&&window.parent.ElainaWebPanelTheme;
+  if(theme)theme.bind(document.documentElement,{variables:[],schemeAttributes:['data-theme'],map:{
+    '--primary':'--accent','--secondary':'--accent-hover','--darkprimary':'--accent','--darksecondary':'--accent-hover',
+    '--info':'--info','--success':'--success','--warning':'--warning','--error':'--danger',
+    '--lightprimary':'--bg','--lightsecondary':'--bg3','--lightsuccess':'--bg3','--lighterror':'--bg3','--lightwarning':'--bg3',
+    '--on-surface':'--text','--text2':'--text2','--text3':'--text3','--border':'--border','--border-light':'--border',
+    '--surface':'--bg2','--container-bg':'--bg2','--code-bg':'--bg3','--market-card':'--bg3'
+  }});
+}catch(e){}
+</script>
 <style>
   /* ===== AstrBot PurpleTheme (light) 调色板 ===== */
   :root{
@@ -433,19 +445,6 @@ const _bm = location.pathname.match(/^(.*)\/api\/web-pages\//);
 const BASE = _bm ? _bm[1] : '';
 const API = BASE + '/api/ext/astrbot_base';
 const UPDATE_API = BASE + '/api/update';
-
-(function(){
-  try{
-    const theme=window.parent!==window&&window.parent.ElainaWebPanelTheme;
-    if(theme)theme.bind(document.documentElement,{variables:[],schemeAttributes:['data-theme'],map:{
-      '--primary':'--accent','--secondary':'--accent-hover','--darkprimary':'--accent','--darksecondary':'--accent-hover',
-      '--info':'--info','--success':'--success','--warning':'--warning','--error':'--danger',
-      '--lightprimary':'--bg','--lightsecondary':'--bg3','--lightsuccess':'--bg3','--lighterror':'--bg3','--lightwarning':'--bg3',
-      '--on-surface':'--text','--text2':'--text2','--text3':'--text3','--border':'--border','--border-light':'--border',
-      '--surface':'--bg2','--container-bg':'--bg2','--code-bg':'--bg3','--market-card':'--bg3'
-    }});
-  }catch(e){}
-})();
 
 let PAGE = 'extension';
 let TAB = 'installed';

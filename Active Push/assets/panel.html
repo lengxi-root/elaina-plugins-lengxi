@@ -1,5 +1,16 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>主动推送</title><style>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>主动推送</title>
+<script data-elaina-theme-bridge>
+try{
+  const theme=window.parent!==window&&window.parent.ElainaWebPanelTheme;
+  if(theme)theme.bind(document.documentElement,{variables:[],map:{
+    '--bg':'--bg','--bg2':'--bg2','--bg3':['--bg3','--bg2'],'--card':'--bg2','--card2':['--bg3','--bg2'],'--text':'--text',
+    '--text2':['--text2','--text'],'--text3':'--text3','--muted':'--text3','--border':'--border','--border-strong':'--border','--float':'--bg-float',
+    '--accent':'--accent','--accent-hover':'--accent-hover','--accent-soft':'--accent-soft','--success':'--success','--danger':'--danger','--warning':'--warning'
+  }});
+}catch(error){}
+</script>
+<style>
 /* Message-record workspace: shared proportions, surfaces and controls. */
 :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;color-scheme:light;--bg:#f4f6fb;--bg2:#fff;--bg3:#f1f4f9;--float:#fff;--text:#1f2733;--text2:#5b6675;--text3:#8994a5;--border:#e9edf3;--accent:#3b7bf7;--accent-hover:#2f6ae0;--accent-soft:rgba(59,123,247,.1);--success:#22a06b;--danger:#e5484d;--warning:#c88b26;--message-line:color-mix(in srgb,var(--text) 8%,var(--bg2));--shadow:0 4px 24px color-mix(in srgb,var(--text) 3%,transparent)}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text)}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.45}:is(button,input,select,textarea,a):focus-visible{outline:2px solid var(--accent);outline-offset:3px}input,textarea,select{accent-color:var(--accent)}
@@ -275,16 +286,6 @@ async function clearRecords(){
     if(result.success)await refreshStats();
   }finally{setActionBusy(targetMode,'clear',false)}
 }
-(function(){
-  try{
-    const theme=window.parent!==window&&window.parent.ElainaWebPanelTheme;
-    if(theme)theme.bind(document.documentElement,{variables:[],map:{
-      '--bg':'--bg','--bg2':'--bg2','--bg3':['--bg3','--bg2'],'--card':'--bg2','--card2':['--bg3','--bg2'],'--text':'--text',
-      '--text2':['--text2','--text'],'--text3':'--text3','--muted':'--text3','--border':'--border','--border-strong':'--border','--float':'--bg-float',
-      '--accent':'--accent','--accent-hover':'--accent-hover','--accent-soft':'--accent-soft','--success':'--success','--danger':'--danger','--warning':'--warning'
-    }});
-  }catch(error){}
-})();
 load().then(pollBroadcastStatus).catch(error=>toast("加载失败："+error.message));
 
 // Templates persist on the server; editing and previewing never send a message.
