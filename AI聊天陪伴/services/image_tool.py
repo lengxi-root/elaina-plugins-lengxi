@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import ipaddress
+import re
 import socket
 from urllib.parse import urlsplit
 
@@ -55,24 +56,22 @@ def tool(routes: list[dict]) -> dict:
         for index, item in enumerate(routes)
         if isinstance(item, dict) and item.get("enabled", True)
     ]
+    properties: dict[str, dict] = {
+        "prompt": {
+            "type": "string",
+            "description": "场景、动作、构图、服装、光线和风格",
+        }
+    }
+    if len(route_ids) > 1:
+        properties["route_id"] = {"type": "string", "enum": route_ids}
     return {
         "type": "function",
         "function": {
             "name": "generate_image",
-            "description": (
-                "在用户希望看图、要求绘制角色或当前对话自然适合用图片表达时生成一张图。"
-                "画面会自动保持后台设置的固定视觉人设和性格，不要在 prompt 中覆盖它们。"
-                "不要频繁调用；调用后继续自然对话，不要报告工具状态。"
-            ),
+            "description": "生成并发送一张图，保留固定人设。无需指定线路，默认按顺序尝试。",
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "prompt": {
-                        "type": "string",
-                        "description": "本次画面的场景、动作、构图、服装、光线和风格",
-                    },
-                    "route_id": {"type": "string", "enum": route_ids},
-                },
+                "properties": properties,
                 "required": ["prompt"],
                 "additionalProperties": False,
             },
@@ -82,29 +81,18 @@ def tool(routes: list[dict]) -> dict:
 
 TOOL = tool([])
 
-_CUES = (
-    "生成图片",
-    "生成一张",
-    "画一张",
-    "画个",
-    "画一下",
-    "生图",
-    "绘制",
-    "做张图",
-    "做一张图",
-    "插画",
-    "图片生成",
-    "看看你的样子",
-    "你的照片",
-    "自拍",
-    "来张图",
+_CUES = re.compile(
+    r"生图|绘制|绘图|作画|插画|图片生成|生成一张|自拍|看看你的样子|你的照片|你长什么样|"
+    r"(?<!计)画[一个张幅只下点画]|[帮请给再想]我?画|^画(?!面)|"
+    r"(?:生成|来|做|发|给我|想看|拍).{0,12}(?:图|照片|画像|壁纸|头像)|"
+    r"\b(?:draw|paint|generate (?:an? )?(?:image|picture)|selfie)\b",
+    re.IGNORECASE,
 )
 _MAX_REFERENCE_BYTES = 15 * 1024 * 1024
 
 
 def should_offer(text: str) -> bool:
-    value = str(text or "").casefold()
-    return any(cue in value for cue in _CUES)
+    return bool(_CUES.search(text))
 
 
 async def _public_host(hostname: str) -> bool:

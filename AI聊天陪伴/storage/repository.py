@@ -150,6 +150,7 @@ def connect(data_dir: str) -> None:
             """
         )
         _ensure_column(_connection, "memories", "source", "TEXT NOT NULL DEFAULT 'user'")
+        _ensure_column(_connection, "context_summaries", "through_id", "INTEGER NOT NULL DEFAULT 0")
         for column in ("evidence", "source_scope"):
             _ensure_column(_connection, "memories", column, "TEXT NOT NULL DEFAULT ''")
         _ensure_column(
@@ -205,6 +206,73 @@ def clear_messages(scope: str = "") -> int:
             cursor = _conn().execute("DELETE FROM messages")
         _conn().commit()
         return cursor.rowcount
+
+
+def append_exchange(
+    scope: str, text: str, reply: str, *, private: bool = False
+) -> None:
+    """审核成功后一次提交完整对话，生成失败或被拦截时不留下半轮消息。"""
+    now = time.time()
+    with _lock, _conn() as db:
+        if private:
+            db.execute(
+                "INSERT OR REPLACE INTO private_contacts(scope,last_at) VALUES(?,?)",
+                (scope, now),
+            )
+        db.executemany(
+            "INSERT INTO messages(scope, role, content, created_at) VALUES(?,?,?,?)",
+            [(scope, "user", text, now), (scope, "assistant", reply, now)],
+        )
+
+
+def context_rows(
+    scope: str, expire_seconds: int, limit: int, *, before_id: int = 0
+) -> tuple[str, int, list[dict]]:
+    """前台从最近的未摘要消息读取，后台从最旧的未摘要消息读取。"""
+    cutoff = time.time() - expire_seconds if expire_seconds > 0 else 0
+    with _lock:
+        db = _conn()
+        row = db.execute(
+            "SELECT summary, through_id FROM context_summaries WHERE scope=? AND updated_at>=?",
+            (scope, cutoff),
+        ).fetchone()
+        summary, through = (
+            (str(row["summary"]), int(row["through_id"])) if row else ("", 0)
+        )
+        query = "SELECT id,role,content FROM messages WHERE scope=? AND id>? AND created_at>=?"
+        params: list = [scope, through, cutoff]
+        if before_id:
+            query += " AND id<? ORDER BY id ASC"
+            params.append(before_id)
+        else:
+            query += " ORDER BY id DESC"
+        rows = db.execute(query + " LIMIT ?", [*params, limit]).fetchall()
+    if not before_id:
+        rows.reverse()
+    return summary, through, [dict(item) for item in rows]
+
+
+def advance_summary(
+    scope: str, previous_id: int, through_id: int, summary: str
+) -> bool:
+    """更新摘要游标。用户清空历史或另一次任务已经推进时，丢弃过期结果。"""
+    with _lock, _conn() as db:
+        if not db.execute(
+            "SELECT 1 FROM messages WHERE scope=? AND id=?", (scope, through_id)
+        ).fetchone():
+            return False
+        row = db.execute(
+            "SELECT through_id FROM context_summaries WHERE scope=?", (scope,)
+        ).fetchone()
+        if (int(row[0]) if row else 0) != previous_id:
+            return False
+        db.execute(
+            "INSERT INTO context_summaries(scope, summary, updated_at, through_id) VALUES(?,?,?,?) "
+            "ON CONFLICT(scope) DO UPDATE SET summary=excluded.summary, "
+            "updated_at=excluded.updated_at, through_id=excluded.through_id",
+            (scope, summary, time.time(), through_id),
+        )
+        return True
 
 
 def remove(message_id: int) -> None:
@@ -281,7 +349,7 @@ def set_summary(scope: str, summary: str) -> None:
             _conn().execute(
                 "INSERT INTO context_summaries(scope, summary, updated_at) VALUES(?,?,?) "
                 "ON CONFLICT(scope) DO UPDATE SET summary=excluded.summary, "
-                "updated_at=excluded.updated_at",
+                "updated_at=excluded.updated_at, through_id=0",
                 (scope, value, time.time()),
             )
         _conn().commit()
@@ -484,7 +552,7 @@ def apply_memory_reflection(
                     "INSERT INTO memories(scope,content,source,evidence,source_scope,created_at) VALUES(?,?,'auto',?,?,?)",
                     (scope, content, evidence, source_scope, now),
                 )
-                memory_id = cursor.lastrowid
+                memory_id = int(cursor.lastrowid or 0)
             _conn().execute(
                 "INSERT INTO memory_events(scope,memory_id,action,old_content,content,evidence,source_scope,created_at) "
                 "VALUES(?,?,?,?,?,?,?,?)", (scope, memory_id, "update" if old else "add", old[0] if old else "",
@@ -657,7 +725,7 @@ def _insert_style(personality_id: str, rule: str, example: str, count: int, stat
         "INSERT INTO learned_styles(personality_id,rule,example,source_count,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
         (personality_id, rule, example[:500], count, status, time.time(), time.time()),
     )
-    return int(cursor.lastrowid)
+    return int(cursor.lastrowid or 0)
 
 
 def commit_style_merge(personality_id: str, candidate_ids: list[int], styles: list[dict], status: str) -> int:

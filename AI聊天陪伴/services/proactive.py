@@ -26,7 +26,7 @@ _CHECK_INTERVAL = 60
 
 
 def _quiet_range(current: dict) -> tuple[_dt.time, _dt.time]:
-    def parse(value: str, fallback: _dt.time) -> _dt.time:
+    def parse(value: str | None, fallback: _dt.time) -> _dt.time:
         try:
             hour, minute = str(value).split(":", 1)
             return _dt.time(int(hour), int(minute))

@@ -27,20 +27,16 @@ def tool(roles: list[dict]) -> dict:
         },
     }
     required = ["text"]
-    if roles:
+    if len(roles) > 1:
         properties["role"] = {
             "type": "string",
-            "description": "来自 list_tts_roles 返回结果的角色名称；不填则使用默认角色",
+            "description": "可选，名称来自 list_tts_roles，留空用默认角色",
         }
     return {
         "type": "function",
         "function": {
             "name": "send_tts_voice",
-            "description": (
-                "以当前人格的口吻发送一句短语音。适合问候、道早安晚安、安慰、庆祝、"
-                "亲近的人之间闲聊，或对方明确想听你说话的时刻；信息查询和长解释不要发语音。"
-                "需要角色时先调用 list_tts_roles，再选择合适角色。"
-            ),
+            "description": "以当前人格发送一句短语音。信息查询和长解释用文字。",
             "parameters": {
                 "type": "object",
                 "properties": properties,

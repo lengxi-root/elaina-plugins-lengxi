@@ -2,16 +2,44 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
+
+_TIME_QUERY = re.compile(
+    r"(?:距离|还[有剩差]|再过|倒计时).{0,12}(?:几天|多少天|几个月)|"
+    r"(?:今天|明天|后天|昨天|今年).{0,8}生日(?:吗|嘛|么|[？?]|过了)|"
+    r"(?:今天|明天|后天|昨天)是(?:不是)?你的?生日|"
+    r"生日.{0,10}(?:今天|明天|后天|昨天|今年|过了[吗没]|快到了)|"
+    r"几点|几时|几号|几月|哪天|星期几|周几|礼拜几|哪一年|哪年|今天是?什么日子|"
+    r"日期|时区|时间戳|报时|北京时间|当地时间|服务器时间|"
+    r"(?:现在|当前|此刻|今天|明天|昨天).{0,8}(?:时间|星期|周[一二三四五六日天]|[几哪]年)|"
+    r"^时间[?？]?$|(?:查|报|告诉我)(?:一下|下)?时间|现在是什么时候|what (?:time|day|date)|"
+    r"\b(?:time ?zone|timestamp|current time|time now|today's date)\b",
+    re.IGNORECASE,
+)
+
+_CALENDAR_EVENT = re.compile(r"生日|纪念日|假期|过年|放假|开学|春节|国庆|元旦")
+_COUNTDOWN = re.compile(r"还[有剩差]多久|几天后|倒计时|多久才到|多久就到")
+# 去掉固定日期问法，保留同一条消息中独立的时间问题。
+_BIRTH_DATE = re.compile(
+    r"生日(?:是|在|定在|到底是)?\s*(?:几月(?:几[号日])?|几号|哪天|哪一天|日期)|"
+    r"(?:几月(?:几[号日])?|几号|哪天|哪一天)(?:是你的?|过)生日"
+)
+
+
+def should_offer(text: str) -> bool:
+    if _COUNTDOWN.search(text) and _CALENDAR_EVENT.search(text):
+        return True
+    if "生日" in text:
+        text = _BIRTH_DATE.sub("生日", text)
+    return bool(_TIME_QUERY.search(text))
+
 
 TOOL = {
     "type": "function",
     "function": {
         "name": "get_server_time",
-        "description": (
-            "获取服务器当前时间。用户询问现在几点、今天日期、星期几、时区或时间戳时调用，"
-            "不要凭记忆猜测当前时间。"
-        ),
+        "description": "查询服务器当前时间、日期、星期、时区和时间戳。",
         "parameters": {
             "type": "object",
             "properties": {},

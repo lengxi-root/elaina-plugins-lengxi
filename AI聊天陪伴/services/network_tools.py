@@ -14,7 +14,17 @@ import aiohttp
 
 from . import safety
 
-TOOLS = [
+_SEARCH_QUERY = re.compile(
+    r"联网|上网|网上|搜索|搜搜|搜一[下搜]|搜下|帮我搜|查询|查查|查一下|查下|帮我查|"
+    r"查资料|查证|检索|官网|最新|实时|新闻|热搜|天气|气温|预报|汇率|股价|比分|"
+    r"\b(?:search|look up|google|latest|news|weather|forecast)\b",
+    re.IGNORECASE,
+)
+_PAGE_QUERY = re.compile(
+    r"https?://|www\.|网页|链接|网址|\b(?:url|webpage)\b", re.IGNORECASE
+)
+
+TOOLS: list[dict] = [
     {
         "type": "function",
         "function": {
@@ -44,6 +54,16 @@ TOOLS = [
         },
     },
 ]
+
+
+def tools_for(text: str, allowed_domains: list[str]) -> list[dict]:
+    """只选择本轮需要的联网能力，实际读取仍由 fetch_url 校验白名单。"""
+    names = set()
+    if _SEARCH_QUERY.search(text):
+        names.add("web_search")
+    if allowed_domains and _PAGE_QUERY.search(text):
+        names.add("fetch_url")
+    return [tool for tool in TOOLS if tool["function"]["name"] in names]
 
 
 class NetworkToolError(RuntimeError):

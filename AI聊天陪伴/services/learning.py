@@ -241,16 +241,30 @@ async def _process_reflection(item: dict) -> None:
     revision = int(item.get("memory_revision", 0))
     if await asyncio.to_thread(store.learning_revision, memory_scope) != revision:
         return
-    known_portrait = await asyncio.to_thread(store.get_portrait, memory_scope)
-    state = await asyncio.to_thread(store.get_user_state, memory_scope)
-    payload = {
-        "pairs": pairs[-3:],
-        "known_portrait": known_portrait,
-        "current_affinity": float(state.get("affinity") or 0),
-        "current_mood": str(state.get("mood") or ""),
-        "known_memories": await asyncio.to_thread(store.memories, [memory_scope], 100),
-        "active_styles": await asyncio.to_thread(store.styles_for_user, str(item.get("personality_id") or ""), memory_scope, 8),
+    use_memory = current.get("auto_memory_enabled") and current.get("memory_enabled", True)
+    if not (current.get("affinity_enabled") or use_memory or current.get("learning_enabled")):
+        return
+    payload: dict = {
+        "pairs": [{"user": pair["user"], "bot": pair["bot"]} for pair in pairs[-3:]],
+        "active_styles": [],
     }
+    if current.get("affinity_enabled"):
+        state = await asyncio.to_thread(store.get_user_state, memory_scope)
+        payload.update(
+            known_portrait=await asyncio.to_thread(store.get_portrait, memory_scope),
+            current_affinity=float(state.get("affinity") or 0),
+            current_mood=str(state.get("mood") or ""),
+        )
+    if use_memory:
+        rows = await asyncio.to_thread(store.memories, [memory_scope], current.get("memory_items_limit", 30))
+        payload["known_memories"] = [
+            {key: row[key] for key in ("id", "source", "content")} for row in rows
+        ]
+    if current.get("learning_enabled"):
+        styles = await asyncio.to_thread(
+            store.styles_for_user, str(item.get("personality_id") or ""), memory_scope, 4
+        )
+        payload["active_styles"] = [{"id": row["id"], "rule": row["rule"]} for row in styles]
     raw = await central.aux_text(
         current,
         system_prompt=_REFLECTION_PROMPT,
@@ -538,22 +552,20 @@ async def _infer_slang(current: dict, term: str, contexts: list[str]) -> dict | 
 
 
 def injection_blocks(
-    current: dict, personality_id: str = "", group_scope_value: str = "", memory_scope: str = ""
+    current: dict, personality_id: str = "", group_scope_value: str = "", memory_scope: str = "",
+    *, text: str = "",
 ) -> tuple[str, str]:
     """返回 (已学风格区块, 群黑话区块)；无数据时为空串。"""
     style_block = ""
     if current.get("learning_enabled"):
-        rows = store.styles_for_user(personality_id, memory_scope, 8)
+        rows = store.styles_for_user(personality_id, memory_scope, 4)
         if rows:
             lines = []
             for row in rows:
                 line = f"- {row['rule']}"
-                example = str(row.get("example") or "").strip()
-                if example:
-                    line += f"（例：{example}）"
                 lines.append(line)
             style_block = (
-                "已从过往互动中学会的表达风格（自然参考，不要生硬复述，也不要提及这段文字）：\n"
+                "表达风格参考：\n"
                 + "\n".join(lines)
             )
     slang_block = ""
@@ -562,10 +574,12 @@ def injection_blocks(
         and group_scope_value
     ):
         rows = store.approved_slang(group_scope_value, int(current.get("slang_max_terms", 20) or 20))
+        if text:
+            folded = text.casefold()
+            rows = [row for row in rows if row["term"].casefold() in folded]
         if rows:
             slang_block = (
-                "这个群聊中常见的黑话与梗（帮助理解群成员发言，仅在相关时自然使用，"
-                "不要解释它们，也不要提及本段文字）：\n"
+                "本轮群聊用语参考：\n"
                 + "\n".join(f"- {row['term']}：{row['meaning']}" for row in rows)
             )
     return style_block, slang_block

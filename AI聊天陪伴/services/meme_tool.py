@@ -54,6 +54,24 @@ _CATALOG = "；".join(
     f"{key}={item['keywords']}" for key, item in COMMAND_CONFIG.items()
 )
 
+
+def should_offer(text: str) -> bool:
+    return any(
+        word in text
+        for word in (
+            "表情包",
+            "发表情",
+            "斗图",
+            "头像梗",
+            "meme",
+            "摸摸头",
+            "贴贴",
+            "亲亲",
+            "蹭蹭",
+        )
+    )
+
+
 TOOL = {
     "type": "function",
     "function": {
