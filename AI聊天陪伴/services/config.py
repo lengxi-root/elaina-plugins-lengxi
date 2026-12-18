@@ -94,6 +94,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "memory_items_limit": 30,
     "tools_on_demand": True,
     "chat_model_timeout_seconds": 30,
+    "vision_model_timeout_seconds": 60,
     "network_tools_enabled": True,
     "network_tool_rounds": 3,
     "network_allowed_domains": ["majotabi.jp", "zh.moegirl.org.cn"],
@@ -470,8 +471,12 @@ def validate(value: dict) -> dict:
     value["review_timeout_seconds"] = min(
         120, max(1, int(value.get("review_timeout_seconds", 8)))
     )
-    wait = int(value.get("chat_model_timeout_seconds", 30))
-    value["chat_model_timeout_seconds"] = min(300, max(5, wait)) if wait else 0
+    for timeout_key, seconds in (
+        ("chat_model_timeout_seconds", 30),
+        ("vision_model_timeout_seconds", 60),
+    ):
+        wait = int(value.get(timeout_key, seconds))
+        value[timeout_key] = min(300, max(5, wait)) if wait else 0
     value["context_expire_seconds"] = max(
         0, int(value.get("context_expire_seconds", 86400))
     )

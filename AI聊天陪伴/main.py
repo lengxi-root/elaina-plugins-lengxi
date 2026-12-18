@@ -10,13 +10,12 @@ import re
 import time
 import weakref
 from collections import deque
-from html import unescape
 
 from core.base.logger import PLUGIN, get_logger
 from core.plugin.decorators import handler, on_load, on_unload
 from core.plugin.web_pages import register_page, unregister_page
 
-from .services import affinity, central, config, context, learning, proactive, safety, vision
+from .services import affinity, central, config, context, learning, proactive, quotes, safety, vision
 from .storage import repository as store
 from .web import routes as webpanel
 
@@ -24,7 +23,7 @@ __plugin_meta__ = {
     "name": "AI 聊天陪伴",
     "author": "ElainaBot",
     "description": "支持多人格、人物集、中央 LLM、情境化语音、风格学习、好感度与主动消息的 Web 面板",
-    "version": "2.5.0",
+    "version": "2.6.0",
     "github": "https://github.com/lengxi-plugins/elaina",
     "license": "MIT",
 }
@@ -52,83 +51,40 @@ _ICON = (
 )
 
 
-def _event_image_urls(event) -> list[str]:
-    """提取当前消息中的图片地址，供支持视觉输入的模型使用。"""
-    urls: list[str] = []
-    primary = str(getattr(event, "image_url", "") or "").strip()
-    if primary:
-        urls.append(primary)
-    def collect(message, depth=0):
-        if not isinstance(message, dict) or depth > 6:
-            return
-        attachments = message.get("attachments")
-        for attachment in attachments if isinstance(attachments, list) else []:
-            if not isinstance(attachment, dict):
-                continue
-            content_type = str(attachment.get("content_type") or "").casefold()
-            url = str(attachment.get("url") or "").strip()
-            if content_type.startswith("image/") and url:
-                urls.append(url)
-        for key in ("msg_elements", "msg_nodes"):
-            items = message.get(key)
-            for item in items if isinstance(items, list) else []:
-                collect(item, depth + 1)
-        collect(message.get("parallel_message"), depth + 1)
-
-    collect({
-        "attachments": getattr(event, "attachments", []),
-        "msg_elements": getattr(event, "msg_elements", []),
-        "parallel_message": getattr(event, "parallel_message", {}),
-    })
-    return list(dict.fromkeys(unescape(url) for url in urls))[:8]
-
-
 def _event_text(event) -> str:
     """返回不带平台图片标记的可读文本；纯图片消息使用明确的占位语句。"""
     text = str(getattr(event, "content", "") or "").strip()
-    image_urls = _event_image_urls(event)
+    image_urls = quotes.current_images(event)
     for url in image_urls:
         text = text.replace(f"<{url}>", "")
         text = text.replace(f"<{url.replace('&', '&amp;')}>", "")
     text = text.strip()
+    if not text and quotes.has_quote(event):
+        return "请看看我引用的这条消息。"
     return text or ("请看看这张图片。" if image_urls else "")
 
 
-def _messages_with_images(
-    history: list[dict], text: str, event, image_inputs: list[str] | None = None
+def _turn_messages(
+    history: list[dict], text: str, quote: quotes.Quote | None,
+    images: list[str], quoted_count: int,
 ) -> list[dict]:
-    """仅为本轮请求附加图片，避免把临时 URL 持久化到聊天历史。"""
-    image_urls = _event_image_urls(event)
-    if not image_urls:
+    """只替换本轮 user 消息。引用与图片不写回历史或用户资料。"""
+    if not quote and not images:
         return history
-    messages = [dict(item) for item in history]
-    latest_user = next(
-        (item for item in reversed(messages) if item.get("role") == "user"), None
-    )
-    if latest_user is None:
-        latest_user = {"role": "user", "content": text}
-        messages.append(latest_user)
-    raw_content = latest_user.get("content")
-    if isinstance(raw_content, list):
-        content = " ".join(
-            str(part.get("text") or "").strip()
-            for part in raw_content
-            if isinstance(part, dict) and part.get("type") == "text"
-        ).strip()
-    else:
-        content = str(raw_content or "").strip()
-    for url in image_urls:
-        content = content.replace(f"<{url}>", "")
-    content = content.strip()
-    content = content or text or "请看看这张图片。"
-    latest_user["content"] = [
-        {"type": "text", "text": content},
-        *(
-            {"type": "image_url", "image_url": {"url": url}}
-            for url in (image_inputs if image_inputs is not None else image_urls)
-        ),
-    ]
-    return messages
+    if quote:
+        source = quote.text or ("[图片]" if quoted_count else "[原消息不可用]")
+        if quote.missing_image:
+            source += "（引用的图片不可用）"
+        if images:
+            source += f"（前 {quoted_count} 张来自引用，另有 {len(images) - quoted_count} 张随提问发送）"
+        text = f"【引用原文】\n{source}\n【本次提问】\n{text}"
+    latest: dict = {"role": "user", "content": text}
+    if images:
+        latest["content"] = [
+            {"type": "text", "text": text},
+            *({"type": "image_url", "image_url": {"url": url}} for url in images),
+        ]
+    return [*history[:-1], latest]
 
 
 def group_trigger_scope(event) -> str:
@@ -313,22 +269,30 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
     started = time.monotonic()
     current = current or config.load()
     moderate = bool(current.get("moderation_enabled"))
-    if moderate and safety.find_blocked(text, current["blocked_words"]):
+    quote = await quotes.resolve(event)
+    review_input = f"{quote.text}\n{text}" if quote and quote.text else text
+    if moderate and safety.find_blocked(review_input, current["blocked_words"]):
         return current["blocked_response"]
+    own_urls = quotes.current_images(event)
+    if quote and not (quote.text or quote.urls or own_urls):
+        if quote.missing_image:
+            return "引用里只剩下图片占位符了。把原图再发给我看看吧。"
+        return "我没能读到你引用的原消息，可以把原文或图片再发一次吗？"
     if not central.available():
         raise RuntimeError(central.status()["message"])
     scope = user_context_scope(event)
     lock = _locks.setdefault(scope, asyncio.Lock())
     async with lock:
         acquired = time.monotonic()
-        urls = _event_image_urls(event)
+        quoted_urls = quote.urls if quote else []
+        urls = list(dict.fromkeys(quoted_urls + own_urls))[:8]
         reviewed = not moderate
         tool_started = False
 
         async def ensure_input_reviewed() -> None:
             nonlocal reviewed
             if not reviewed:
-                _check_review(await central.moderate_input(current, text))
+                _check_review(await central.moderate_input(current, review_input))
                 reviewed = True
 
         async def before_tool() -> None:
@@ -354,13 +318,16 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
             )
             history, summary, before_id = window
             revision, voice_state, memory_text, humanize_block = personal
-            messages = _messages_with_images(history, text, event, images)
+            messages = _turn_messages(history, text, quote, images, len(quoted_urls))
             media_context = {
                 "user_id": str(event.user_id),
                 "appid": str(getattr(event, "appid", "") or ""),
                 "self_id": str(getattr(event, "self_id", "") or ""),
                 "event": event,
                 "scope": scope,
+                "user_text": text,
+                "has_quote": bool(quote),
+                "has_images": bool(images),
             }
 
             async def generate(request: list[dict], previous: str) -> str:
@@ -377,7 +344,7 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
                 )
 
             ready = time.monotonic()
-            reply = "" if urls else _profile_answer(personality, text, history)
+            reply = "" if urls or quote else _profile_answer(personality, text, history)
             try:
                 if not reply:
                     reply = await generate(messages, summary)
@@ -406,15 +373,20 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
                 review = (
                     await central.moderate_output(current, reply)
                     if reviewed
-                    else await central.moderate_exchange(current, text, reply)
+                    else await central.moderate_exchange(current, review_input, reply)
                 )
                 _check_review(review)
         except _ReviewRejected:
             return current["blocked_response"]
+        except vision.ImageInputError as error:
+            log.warning("图片读取失败: %s", error)
+            return "我没能读到图片，可能链接已经失效或图片太大了。能把原图裁小一点再发吗？"
         except TimeoutError as error:
             log.warning("AI 对话等待超时: %s", error)
             if tool_started:
                 return "后续回复超时了，已经执行的操作不会自动重来。"
+            if urls:
+                return "这次看图等得太久了，我还没拿到结果。把想问的部分裁出来再发给我试试吧。"
             return "这次等得有点久，我没能及时答上来。过一会儿再试试吧。"
 
         log.debug(
