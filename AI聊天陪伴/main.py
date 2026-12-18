@@ -23,7 +23,7 @@ __plugin_meta__ = {
     "name": "AI 聊天陪伴",
     "author": "ElainaBot",
     "description": "支持多人格、人物集、中央 LLM、情境化语音、风格学习、好感度与主动消息的 Web 面板",
-    "version": "2.7.0",
+    "version": "2.7.1",
     "github": "https://github.com/lengxi-plugins/elaina",
     "license": "MIT",
 }
@@ -311,8 +311,7 @@ async def reply_for_event(
             }
             stream_reply = None
             if delivery:
-                delivery.has_images = bool(images)
-                delivery.has_quote = bool(quote)
+                delivery.messages = messages
                 if delivery.stream_send and not moderate:
                     stream_reply = delivery.stream
 
@@ -358,10 +357,15 @@ async def reply_for_event(
             if not reply:
                 raise RuntimeError("模型没有返回可发送的最终答复")
             if moderate:
+                async def check_draft(draft: str) -> dict:
+                    if reviewed:
+                        return await central.moderate_output(current, draft)
+                    return await central.moderate_exchange(current, review_input, draft)
+
                 review = (
-                    await central.moderate_output(current, reply)
-                    if reviewed
-                    else await central.moderate_exchange(current, review_input, reply)
+                    await delivery.review(reply, check_draft)
+                    if delivery and delivery.suggest
+                    else await check_draft(reply)
                 )
                 _check_review(review)
         except _ReviewRejected:
