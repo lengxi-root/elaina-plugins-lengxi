@@ -65,14 +65,29 @@ async def stop() -> None:
     _INFLIGHT.clear()
 
 
-def _sender(appid: str):
+async def _sender(appid: str, *, user_id: str = "", group_id: str = ""):
     from core.application import get_app
 
     app = get_app()
     if app is None or not str(appid or "").strip():
         return None
     bot = app.get_bot(str(appid).strip())
-    return getattr(bot, "sender", None) if bot is not None else None
+    if bot is None:
+        return None
+    logs = bot.log_service
+    if group_id:
+        row = await logs.db_fetch_one(
+            "SELECT in_group, allow_proactive_msg FROM groups_users WHERE group_id=?",
+            (group_id,),
+        )
+        if not row or not (row["in_group"] and row["allow_proactive_msg"]):
+            return None
+    elif user_id:
+        # 旧版框架未提供开关查询，继续交由平台判定。
+        allowed = getattr(logs, "can_push_to_friend", None)
+        if allowed and not await allowed(user_id):
+            return None
+    return bot.sender
 
 
 def _parse_user_scope(scope: str) -> tuple[str, str] | None:
@@ -106,6 +121,9 @@ async def _eligible_private_targets(current: dict) -> list[dict]:
         if await asyncio.to_thread(store.proactive_today_count, scope) >= daily_limit:
             continue
         if time.time() - await asyncio.to_thread(store.proactive_last_at, scope) < min_interval:
+            continue
+        target = _parse_user_scope(scope)
+        if not target or not await _sender(target[0], user_id=target[1]):
             continue
         targets.append({"scope": scope, "memory_scope": memory_scope})
         if len(targets) >= 3:
@@ -152,6 +170,8 @@ async def _group_targets(current: dict) -> list[dict]:
         if await asyncio.to_thread(store.proactive_today_count, scope) >= daily_limit:
             continue
         if time.time() - await asyncio.to_thread(store.proactive_last_at, scope) < min_interval:
+            continue
+        if not await _sender(appid, group_id=group_id):
             continue
         targets.append({"scope": scope, "appid": appid, "group_id": group_id})
     return targets
@@ -253,7 +273,7 @@ async def _handle_private(current: dict) -> None:
             parts = scope.split(":")
             if len(parts) != 3:
                 continue
-            sender = _sender(parts[1])
+            sender = await _sender(parts[1], user_id=parts[2])
             if sender is None:
                 continue
             latest = _load_config()
@@ -312,7 +332,7 @@ async def _handle_groups(current: dict) -> None:
             if await _proactive_rejected(current, text):
                 await asyncio.to_thread(store.log_proactive, scope, "moderated", text, False)
                 continue
-            sender = _sender(target["appid"])
+            sender = await _sender(target["appid"], group_id=target["group_id"])
             if sender is None:
                 continue
             latest = _load_config()

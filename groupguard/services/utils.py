@@ -24,10 +24,10 @@ async def remove_members(sender, group_id, member_openids):
         if ok and result not in (None, "success"):
             return False, {**response, "message": f"QQ 返回移出结果 {result}"}
         if not ok:
-            codes = {str(response.get(key)) for key in ("code", "err_code")}
-            if "40103012" in codes:
+            code = str(response.get("err_code", response.get("code")))
+            if code == "40103012":
                 return False, {**response, "message": "请群主在群内开启机器人的移除成员权限"}
-            if "40103011" in codes:
+            if code == "40103011":
                 return False, {**response, "message": "请在 QQ 机器人管理端开启移除成员权限"}
     return bool(ok), response
 

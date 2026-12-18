@@ -517,7 +517,7 @@ function triggerForm(d){
     <div><label class="fl">优先级</label><input type="number" data-k="priority" value="${esc(d.priority)}"></div>
     <div><label class="fl">冷却(秒)</label><input type="number" data-k="cooldown" value="${esc(d.cooldown)}" min="0"></div>
   </div>
-  <label class="fl">限定事件类型（留空=全部）</label>
+  <label class="fl">限定事件类型（留空匹配全部，含状态通知。只处理消息时请选具体消息事件）</label>
   <select data-k="event_types" multiple size="5" style="height:auto">${(META.event_types||[]).map(t=>`<option value="${t}" ${(d.event_types||[]).includes(t)?'selected':''}>${t}</option>`).join('')}</select>`;
 }
 function apiForm(d){

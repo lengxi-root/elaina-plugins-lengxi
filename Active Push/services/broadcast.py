@@ -13,8 +13,6 @@ log = get_logger(PLUGIN, "主动推送")
 
 _RAW_MAX = 1000
 _MAX_ERROR_TYPES = 100
-_INVALID_PRIVATE_USER_CODES = {"11255", "40054004"}
-_PERMANENT_SKIP_PRIVATE_USER_CODES = {"11500", "40054013"}
 _MODES = ("group", "private")
 
 
@@ -106,6 +104,7 @@ def _require_table(service, table, required):
     columns = {row["name"] for row in service.query_data(f"PRAGMA table_info({table})")}
     if not set(required) <= columns:
         raise RuntimeError(f"{table} 数据库不可读或结构未升级, 请先完成框架数据库迁移")
+    return columns
 
 
 def get_full_access_groups(appid=""):
@@ -132,14 +131,15 @@ def get_full_access_groups(appid=""):
 
 
 def get_private_users(appid=""):
-    """读取 data.db members 表中的全部私聊用户。"""
+    """读取当前机器人可接收推送的好友，兼容旧版单列好友表。"""
     bot = _get_bot(appid)
     if bot is None:
         return []
     try:
-        _require_table(bot.log_service, "members", ("user_id",))
+        columns = _require_table(bot.log_service, "members", ("user_id",))
+        condition = "AND allow_proactive_msg=1 " if "allow_proactive_msg" in columns else ""
         rows = bot.log_service.query_data(
-            "SELECT user_id FROM members WHERE user_id!='' "
+            f"SELECT user_id FROM members WHERE user_id!='' {condition}"
             "UNION ALL SELECT '' ORDER BY user_id"
         )
         if not rows:
@@ -180,28 +180,16 @@ async def _send(bot, mode, target_id, content, buttons):
     )
 
 
-async def _remove_invalid_target(bot, mode, target_id, data):
-    """私聊失效时删除好友记录，群已注销时连同该群成员行一起删除。"""
-    if not isinstance(data, dict):
-        return
-    codes = {str(data.get(key, "")) for key in ("code", "err_code")}
-    if mode == "private" and codes & _INVALID_PRIVATE_USER_CODES:
-        label = "失效私聊用户"
-    elif mode == "group" and "11255" in codes:
-        label = "已注销群"
+async def _still_eligible(bot, mode, target_id):
+    """限速队列可能持续很久，临发送前重新确认当前机器人的目标状态。"""
+    if mode == "group":
+        sql = "SELECT 1 FROM groups_users WHERE group_id=? AND in_group=1 AND allow_proactive_msg=1"
     else:
-        return
-    try:
-        if mode == "private":
-            await bot.log_service.db_execute(
-                "DELETE FROM members WHERE user_id=?",
-                (target_id,),
-            )
-        else:
-            await bot.log_service.group_row_delete(target_id)
-        log.info(f"已移除{label} {target_id}")
-    except Exception as e:
-        log.warning(f"移除{label} {target_id} 失败: {e}")
+        allowed = getattr(bot.log_service, "can_push_to_friend", None)
+        if allowed:
+            return await allowed(target_id)
+        sql = "SELECT 1 FROM members WHERE user_id=?"
+    return bool(await bot.log_service.db_fetch_value(sql, (target_id,)))
 
 
 async def send_to_test_target(mode, content, source="web"):
@@ -224,7 +212,6 @@ async def send_to_test_target(mode, content, source="web"):
     if ok:
         target_label = "测试群" if mode == "group" else "测试用户"
         return True, f"已发送到{target_label} {target_id}"
-    await _remove_invalid_target(bot, mode, target_id, data)
     msg = data.get("message", str(data)) if isinstance(data, dict) else str(data)
     return False, f"发送失败: {msg}"
 
@@ -287,14 +274,15 @@ async def broadcast(
 
     error_counts: dict[tuple[str, str], int] = {}
 
-    async def on_progress(done, total, ok_count):
+    async def on_progress(done, total, ok_count, failed_count, skipped):
         job.update(
             {
                 "state": "running",
                 "total": total,
                 "done": done,
                 "success": ok_count,
-                "failed_count": done - ok_count,
+                "failed_count": failed_count,
+                "skipped": skipped,
             }
         )
         if progress and (done % callback_every == 0 or done == total):
@@ -302,7 +290,7 @@ async def broadcast(
 
     async def on_failure(data):
         if isinstance(data, dict):
-            code = str(data.get("code") or "")
+            code = str(data.get("err_code", data.get("code")) or "")
             message = str(data.get("message") or data)[:100]
         else:
             code = ""
@@ -407,7 +395,7 @@ async def _broadcast(
 ):
     """向全部目标异步并发发送主动消息。
 
-    progress: 可选回调 async fn(done, total, ok_count)。
+    progress: 内部回调，按处理数、目标数、成功数、失败数和跳过数更新任务。
     """
     if mode not in _MODES:
         return {"ok": False, "message": "未知推送模式"}
@@ -451,6 +439,7 @@ async def _broadcast(
         progress_every = max(int(progress_every or 1), 1)
         buttons = build_button_rows(cfg.get("buttons"))
         ok_count = 0
+        failed_count = 0
         failed: list[dict[str, str]] = []
         completed = 0
         fatal_error = ""
@@ -468,8 +457,18 @@ async def _broadcast(
                     now = asyncio.get_running_loop().time()
                 next_launch = max(next_launch + interval, now)
 
+        async def report_progress(*, advance=False):
+            nonlocal completed
+            if advance:
+                completed += 1
+                if completed % progress_every and completed != len(targets):
+                    return
+            if progress:
+                with contextlib.suppress(Exception):
+                    await progress(completed, len(targets), ok_count, failed_count, skipped)
+
         async def worker():
-            nonlocal ok_count, completed, fatal_error
+            nonlocal ok_count, failed_count, skipped, fatal_error
             while not fatal_error:
                 target_id = next(target_iter, None)
                 if target_id is None:
@@ -478,12 +477,16 @@ async def _broadcast(
                 if fatal_error:
                     return
                 try:
+                    if not await _still_eligible(bot, mode, target_id):
+                        # 排队期间退群、删除好友或关闭推送，未向平台发起请求。
+                        skipped += 1
+                        await report_progress(advance=True)
+                        continue
                     ok, data, _payload = await _send(
                         bot, mode, target_id, content, buttons
                     )
                 except Exception as e:
                     ok, data = False, {"message": str(e)}
-                record_error = ""
                 if ok:
                     try:
                         await store.aadd_sent_target(
@@ -502,28 +505,14 @@ async def _broadcast(
                         return
                     ok_count += 1
                 else:
+                    failed_count += 1
                     msg = (
                         data.get("message", str(data))
                         if isinstance(data, dict)
                         else str(data)
                     )
-                    await _remove_invalid_target(bot, mode, target_id, data)
-                    code = str(data.get("code")) if isinstance(data, dict) else ""
-                    if mode == "private" and code in _PERMANENT_SKIP_PRIVATE_USER_CODES:
-                        try:
-                            await store.aadd_sent_target(
-                                resolved_appid,
-                                mode,
-                                target_id,
-                                content,
-                                source,
-                                _raw(data),
-                            )
-                        except Exception as e:
-                            log.error(f"目标 {target_id} 跳过记录写入失败: {e}")
-                            record_error = (
-                                f"目标 {target_id} 跳过记录失败, 已停止后续推送"
-                            )
+                    # 目标清理由框架按请求路径和 err_code 统一完成。
+                    # 失败不写入已送达记录，重新加好友后仍可继续推送。
                     if failure:
                         with contextlib.suppress(Exception):
                             await failure(data)
@@ -531,19 +520,9 @@ async def _broadcast(
                         failed.append(
                             {"target_id": target_id, "message": str(msg)[:100]}
                         )
-                completed += 1
-                if progress and (
-                    completed % progress_every == 0 or completed == len(targets)
-                ):
-                    with contextlib.suppress(Exception):
-                        await progress(completed, len(targets), ok_count)
-                if not ok and record_error:
-                    fatal_error = record_error
-                    return
+                await report_progress(advance=True)
 
-        if progress:
-            with contextlib.suppress(Exception):
-                await progress(0, len(targets), 0)
+        await report_progress()
         workers = [
             asyncio.create_task(worker())
             for _ in range(min(concurrency, len(targets)))
@@ -557,20 +536,17 @@ async def _broadcast(
             # 等待所有发送及正在提交的记录结束，再释放该模式或卸载数据库。
             await asyncio.gather(*workers, return_exceptions=True)
         if fatal_error:
-            if progress:
-                with contextlib.suppress(Exception):
-                    await progress(completed, len(targets), ok_count)
+            await report_progress()
             return {
                 "ok": False,
                 "message": fatal_error,
                 "total": len(targets),
                 "success": ok_count,
-                "failed_count": completed - ok_count,
+                "failed_count": failed_count,
                 "skipped": skipped,
                 "failed": failed[:20],
             }
         action = "继续推送" if continue_only else "全量推送"
-        failed_count = completed - ok_count
         log.info(
             f"{target_label}{action}完成: 成功 {ok_count}, 失败 {failed_count}, 跳过 {skipped}"
         )

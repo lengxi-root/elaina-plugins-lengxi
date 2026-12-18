@@ -7,7 +7,7 @@ from random import SystemRandom
 from ..storage.api import get_group_cfg
 from ..storage.audit import record_audit, record_received, record_result
 from . import state, welcome
-from .responses import respond
+from .responses import reply_succeeded, respond
 from .server_time import MAX_MUTE_MEMBERS, MuteTimeRetry, build_mute_members
 from .utils import api_pair, remove_members
 
@@ -17,21 +17,6 @@ VERIFY_FAILURE_MUTE = 600  # 答错后禁言并等待10分钟
 VERIFY_OPTION_COUNT = 4
 VERIFY_MUTE_GRACE = 60
 _secure_random = SystemRandom()
-
-
-def _reply_succeeded(result):
-    if result is None or result is False:
-        return False
-    if not isinstance(result, dict):
-        return True
-    code = result.get("code")
-    if code not in (None, 0, "0"):
-        return False
-    return not (
-        code is None
-        and not any(key in result for key in ("id", "message_id", "timestamp"))
-        and any(key in result for key in ("message", "msg", "error"))
-    )
 
 
 async def _mute_failed_user(event, group_id, user_id, duration):
@@ -269,7 +254,7 @@ async def send_verify(event, group_id, member_id, retry_count=0):
             op=op,
             minutes=int(wait // 60),
         )
-        if not _reply_succeeded(result):
+        if not reply_succeeded(result):
             error = "reply_failed"
     except Exception as exc:
         error = type(exc).__name__

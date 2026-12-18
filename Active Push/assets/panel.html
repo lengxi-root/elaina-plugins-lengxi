@@ -82,9 +82,9 @@ const META={
     sub:'选择消息模板，编辑内容与按钮，预览后发送到群聊。'
   },
   private:{
-    title:'私聊主动推送',badge:'私聊推送',next:'切换到群聊推送',targetLabel:'私聊用户数',
+    title:'私聊主动推送',badge:'私聊推送',next:'切换到群聊推送',targetLabel:'可推送好友数',
     testLabel:'测试用户 openid',placeholder:'输入用于试发的用户 openid',
-    hint:'目标为当前机器人记录的私聊用户；可先填写测试用户进行试发',
+    hint:'仅向当前机器人已开启推送的好友发送。好友默认开启推送。',
     sub:'选择消息模板，编辑内容与按钮，预览后发送给私聊用户。'
   }
 };
@@ -198,7 +198,7 @@ function scheduleBroadcastStatus(delay=1000){clearTimeout(broadcastTimer);broadc
 function formatRate(value){const rate=Number(value||0);return rate>=100?rate.toFixed(0):rate>=10?rate.toFixed(1):rate.toFixed(2)}
 function broadcastStats(job){
   const done=job.done||0,total=job.total||0,success=job.success||0,failed=job.failed_count||0;
-  return `${done}/${total||'…'}，成功 ${success}，失败 ${failed}，平均 ${formatRate(job.average_per_second)} 条/秒 · ${formatRate(job.average_per_minute)} 条/分钟`;
+  return `${done}/${total||'…'}，成功 ${success}，失败 ${failed}，跳过 ${job.skipped||0}，平均 ${formatRate(job.average_per_second)} 条/秒 · ${formatRate(job.average_per_minute)} 条/分钟`;
 }
 function showBroadcastResult(targetMode){
   const job=jobs[targetMode];

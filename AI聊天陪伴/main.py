@@ -23,7 +23,7 @@ __plugin_meta__ = {
     "name": "AI 聊天陪伴",
     "author": "ElainaBot",
     "description": "支持多人格、人物集、中央 LLM、情境化语音、风格学习、好感度与主动消息的 Web 面板",
-    "version": "2.7.1",
+    "version": "2.7.2",
     "github": "https://github.com/lengxi-plugins/elaina",
     "license": "MIT",
 }

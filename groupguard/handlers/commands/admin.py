@@ -1,6 +1,7 @@
 """群权限刷新、授权、缓存与验证命令。"""
 
 import asyncio
+import inspect
 import time
 import weakref
 from collections import OrderedDict
@@ -55,7 +56,7 @@ def _remember_refresh(group_id, now=None):
 
 async def _refresh_current_group(event):
     """通过框架接口刷新群组元数据和机器人权限。"""
-    key = str(event.group_id)
+    key = f"{event.appid}:{event.group_id}"
     lock = _refresh_locks.setdefault(key, asyncio.Lock())
     async with lock:
         remaining = _refresh_remaining(key)
@@ -80,7 +81,11 @@ async def _refresh_current_group(event):
             }
 
         try:
-            result = await refresh_group_info(event.group_id)
+            # 手动复查也能修复漏掉重新入群事件的记录。旧版框架没有该参数。
+            if "allow_left" in inspect.signature(refresh_group_info).parameters:
+                result = await refresh_group_info(event.group_id, allow_left=True)
+            else:
+                result = await refresh_group_info(event.group_id)
         except Exception:
             return None, {
                 "operation": "refresh_group_info",

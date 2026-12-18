@@ -617,6 +617,18 @@ def render_template_preview(
     )
 
 
+def reply_succeeded(result):
+    """统一审计和入群验证对 QQ 原始回复的成功判定。"""
+    if not isinstance(result, dict):
+        return bool(result)
+    if not result or result.get("error") or result.get("success") is False:
+        return False
+    code = result.get("err_code", result.get("code"))
+    if code not in (None, 0, "0"):
+        return False
+    return code is not None or any(result.get(key) for key in ("id", "message_id", "timestamp"))
+
+
 async def respond(
     event,
     key,
@@ -665,16 +677,7 @@ async def respond(
         event,
         action,
         "reply",
-        success=bool(result)
-        and not (
-            isinstance(result, dict)
-            and (
-                result.get("error")
-                or any(
-                    str(result.get(key) or "0") != "0" for key in ("code", "err_code")
-                )
-            )
-        ),
+        success=reply_succeeded(result),
         details={
             "reply_key": key,
             "length": len(message.content),
