@@ -224,10 +224,10 @@ def _shrink_image(raw: bytes) -> tuple[bytes, str]:
             size = (_INLINE_MAX_WIDTH, max(1, int(img.height * ratio)))
             out = io.BytesIO()
             if has_alpha:
-                resized = img.convert("RGBA").resize(size, Image.LANCZOS)
+                resized = img.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
                 resized.save(out, format="PNG", optimize=True)
                 return out.getvalue(), "image/png"
-            resized = img.convert("RGB").resize(size, Image.LANCZOS)
+            resized = img.convert("RGB").resize(size, Image.Resampling.LANCZOS)
             resized.save(
                 out, format="JPEG", quality=_INLINE_JPEG_QUALITY, optimize=True
             )

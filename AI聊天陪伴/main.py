@@ -15,7 +15,7 @@ from core.base.logger import PLUGIN, get_logger
 from core.plugin.decorators import handler, on_load, on_unload
 from core.plugin.web_pages import register_page, unregister_page
 
-from .services import affinity, central, config, context, learning, proactive, quotes, safety, vision
+from .services import affinity, central, config, context, direct, learning, proactive, quotes, safety, vision
 from .storage import repository as store
 from .web import routes as webpanel
 
@@ -23,7 +23,7 @@ __plugin_meta__ = {
     "name": "AI 聊天陪伴",
     "author": "ElainaBot",
     "description": "支持多人格、人物集、中央 LLM、情境化语音、风格学习、好感度与主动消息的 Web 面板",
-    "version": "2.6.0",
+    "version": "2.7.0",
     "github": "https://github.com/lengxi-plugins/elaina",
     "license": "MIT",
 }
@@ -117,28 +117,6 @@ async def _reply_to_user(event, text: str, current: dict | None = None) -> None:
     if getattr(event, "is_group", False):
         buttons = (current or config.load()).get("persistent_buttons") or None
     await event.reply(_addressed_text(event, text), buttons=buttons)
-
-
-async def _stream_text(text: str):
-    """将已审核答复拆成有节制的累计分片，避免触发 QQ 50 QPS 限制。"""
-    content = str(text or "")
-    if not content:
-        return
-    chunk_size = max(32, (len(content) + 19) // 20)
-    for end in range(chunk_size, len(content), chunk_size):
-        yield {"type": "replace", "text": content[:end]}
-        await asyncio.sleep(0.06)
-    yield {"type": "replace", "text": content}
-
-
-async def _reply_chat_result(event, text: str, current: dict) -> None:
-    if getattr(event, "is_direct", False) and current.get("direct_stream_enabled"):
-        await event.reply_stream(
-            _stream_text(text),
-            min_interval=0.05,
-        )
-        return
-    await _reply_to_user(event, text, current)
 
 
 async def _personality_for(event, current: dict) -> dict | None:
@@ -264,7 +242,9 @@ def _profile_answer(personality: dict, text: str, history: list[dict]) -> str:
     return ""
 
 
-async def reply_for_event(event, text: str, current: dict | None = None) -> str:
+async def reply_for_event(
+    event, text: str, current: dict | None = None, *, delivery: direct.DirectReply | None = None
+) -> str:
     """纯文字先生成草稿，发送、落库和执行工具分别受审核结果约束。"""
     started = time.monotonic()
     current = current or config.load()
@@ -329,6 +309,12 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
                 "has_quote": bool(quote),
                 "has_images": bool(images),
             }
+            stream_reply = None
+            if delivery:
+                delivery.has_images = bool(images)
+                delivery.has_quote = bool(quote)
+                if delivery.stream_send and not moderate:
+                    stream_reply = delivery.stream
 
             async def generate(request: list[dict], previous: str) -> str:
                 return await central.complete(
@@ -341,6 +327,7 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
                     humanize_block=humanize_block,
                     voice_state=voice_state,
                     before_tool=before_tool,
+                    stream_reply=stream_reply,
                 )
 
             ready = time.monotonic()
@@ -352,6 +339,7 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
                 # 已有工具执行时重试可能重复发送语音、图片或执行外部操作。
                 if (
                     tool_started
+                    or (delivery and delivery.started)
                     or not central.is_context_overflow_error(error)
                     or (len(messages) == 1 and not summary)
                 ):
@@ -383,6 +371,8 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
             return "我没能读到图片，可能链接已经失效或图片太大了。能把原图裁小一点再发吗？"
         except TimeoutError as error:
             log.warning("AI 对话等待超时: %s", error)
+            if delivery and delivery.started:
+                raise direct.DeliveryError("流式消息发送超时") from error
             if tool_started:
                 return "后续回复超时了，已经执行的操作不会自动重来。"
             if urls:
@@ -396,6 +386,8 @@ async def reply_for_event(event, text: str, current: dict | None = None) -> str:
             (generated - ready) * 1000,
             (time.monotonic() - generated) * 1000,
         )
+        if delivery and not delivery.started:
+            await delivery.send(reply)
         await asyncio.to_thread(
             store.append_exchange,
             scope,
@@ -796,11 +788,18 @@ async def chat_message(event, _match) -> None:
             return
     else:
         return
+    delivery = None
     try:
-        reply = await reply_for_event(event, text, current)
-        if reply.strip():
-            await _reply_chat_result(event, reply, current)
+        if getattr(event, "event_type", "") == "C2C_MESSAGE_CREATE":
+            delivery = direct.DirectReply(event, current, text)
+        reply = await reply_for_event(event, text, current, delivery=delivery)
+        if reply.strip() and not (delivery and delivery.started):
+            # 拦截、超时等提示不附带推荐，也不作为正常对话写入记忆。
+            await _reply_to_user(event, reply, current)
     except Exception as error:
+        if delivery and delivery.started:
+            log.warning("单聊回复已开始发送，跳过重复投递 (%s)", type(error).__name__)
+            return
         log.warning(f"AI 对话失败: {error}")
         await _reply_to_user(
             event, "AI 服务暂时不可用，请稍后再试，或检查中央 AI 模块配置。"

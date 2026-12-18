@@ -217,8 +217,10 @@ def _parse_number(value):
     if not number:
         return Decimal(0), 0
 
-    sign, digits, exponent = number.as_tuple()
-    digits = list(digits)
+    sign, raw_digits, exponent = number.as_tuple()
+    if not isinstance(exponent, int):
+        raise ValueError("number must be finite")
+    digits = list(raw_digits)
     while digits and digits[-1] == 0:
         digits.pop()
         exponent += 1

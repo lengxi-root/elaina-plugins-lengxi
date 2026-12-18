@@ -37,9 +37,9 @@ def _new_job_status(mode, *, queued=False):
 
 
 _push_locks = {mode: asyncio.Lock() for mode in _MODES}
-_job_tasks = {mode: None for mode in _MODES}
+_job_tasks: dict[str, asyncio.Task | None] = {mode: None for mode in _MODES}
 _job_status = {mode: _new_job_status(mode) for mode in _MODES}
-_stopping_modes = set()
+_stopping_modes: set[str] = set()
 
 
 def _mode_busy(mode, owner=None):
@@ -285,7 +285,7 @@ async def broadcast(
     _job_tasks[mode] = task
     job = _job_status[mode]
 
-    error_counts = {}
+    error_counts: dict[tuple[str, str], int] = {}
 
     async def on_progress(done, total, ok_count):
         job.update(
@@ -451,7 +451,7 @@ async def _broadcast(
         progress_every = max(int(progress_every or 1), 1)
         buttons = build_button_rows(cfg.get("buttons"))
         ok_count = 0
-        failed = []
+        failed: list[dict[str, str]] = []
         completed = 0
         fatal_error = ""
         target_iter = iter(targets)

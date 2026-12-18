@@ -240,7 +240,7 @@ def _strip_media_urls(event):
     for url in urls:
         # 先按括号/尖括号形态整体剥离 markdown, 再兜底裸串替换
         content = _MEDIA_URL_RE.sub(
-            lambda m, u=url: "" if m.group(1) == u else m.group(0), content
+            lambda m: "" if m.group(1) == url else m.group(0), content
         )
         content = content.replace(f"<{url}>", "").replace(f"({url})", "")
         content = content.replace(url, "")

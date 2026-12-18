@@ -35,7 +35,7 @@ class AccountManager:
         self.ctx = context
         self.guest = QQMusicService(context)
         self.config = {}
-        self.pools = {name: {} for name in POOLS}
+        self.pools: dict[str, dict[str, dict]] = {name: {} for name in POOLS}
         self.owners = {}
         self.clients = {}
         self.sessions = {}
@@ -344,7 +344,7 @@ class AccountManager:
     async def search(self, event, keyword, limit=8):
         bot, _ = self.identity(event)
         self._bind_legacy(bot)
-        used = set()
+        used: set[str] = set()
         last_error = None
         for switch in range(3):
             account = self._next_search_account(bot, used)

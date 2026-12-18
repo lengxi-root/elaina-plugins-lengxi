@@ -32,7 +32,7 @@ class AstrMessageEvent:
             content if content is not None else elaina_event.content
         ) or ""
         self.unified_msg_origin = sending.make_umo(elaina_event)
-        self._message_obj = None
+        self._message_obj: AstrBotMessage | None = None
         self.session_id = str(elaina_event.group_id or elaina_event.user_id or "")
         self.platform_meta = PlatformMetadata()
         self.context = context

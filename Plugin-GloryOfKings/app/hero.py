@@ -123,7 +123,7 @@ async def cmd_my_skins(event, match):
         return await event.reply(f"<@{event.user_id}> 皮肤墙查询异常，请稍后重试")
 
     pdata, err = D.build_skin_list_data(skin_info, camp_id)
-    if err:
+    if err or pdata is None:
         return await event.reply(f"<@{event.user_id}> ID: {camp_id}, {err}")
 
     ok = await render.send_html(

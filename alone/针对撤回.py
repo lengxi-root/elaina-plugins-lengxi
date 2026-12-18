@@ -47,7 +47,7 @@ def _load_targets():
         _targets = {}
         return
     # 兼容旧格式：{群号: [用户号, ...]} 转换为 {群号: {用户号: 0}}
-    migrated = {}
+    migrated: dict[str, dict[str, float]] = {}
     for gid, val in raw.items():
         if isinstance(val, list):
             migrated[gid] = {uid: 0 for uid in val}

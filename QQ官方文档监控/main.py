@@ -7,7 +7,15 @@ import contextlib
 import re
 from datetime import datetime, timedelta
 
-from core.plugin.context import ctx
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from core.plugin.context import PluginContext
+
+    ctx: PluginContext
+else:
+    from core.plugin.context import ctx
+
 from core.plugin.decorators import handler, on_load, on_unload
 
 from .config import CONFIG_COMMENTS, Settings, prepare_config

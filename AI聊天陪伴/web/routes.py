@@ -7,7 +7,7 @@ import io
 import mimetypes
 import os
 
-from aiohttp import web
+from aiohttp import BodyPartReader, web
 from core.plugin.web_pages import register_route
 
 from ..services import affinity, central, config, learning, tts_tool
@@ -103,7 +103,7 @@ async def _upload_reference_image(request: web.Request) -> web.Response:
     try:
         reader = await request.multipart()
         field = await reader.next()
-        if field is None or field.name != "image":
+        if not isinstance(field, BodyPartReader) or field.name != "image":
             raise ValueError("缺少人设图文件")
         chunks = []
         size = 0
@@ -229,6 +229,8 @@ async def _upload_resource_media(request: web.Request) -> web.Response:
         chunks = []
         size = 0
         async for part in reader:
+            if not isinstance(part, BodyPartReader):
+                raise ValueError("不支持嵌套的上传表单")
             if part.name == "resource_id":
                 resource_id = (await part.text()).strip()[:80]
             elif part.name == "file":
@@ -519,7 +521,7 @@ async def _set_affinity(request: web.Request) -> web.Response:
     if not scope:
         return web.json_response({"success": False, "error": "缺少用户 scope"}, status=400)
     try:
-        value = float(body.get("affinity"))
+        value = float(body.get("affinity", ""))
     except (TypeError, ValueError):
         return web.json_response({"success": False, "error": "好感度必须是数字"}, status=400)
     state = await asyncio.to_thread(store.set_user_affinity, scope, value)

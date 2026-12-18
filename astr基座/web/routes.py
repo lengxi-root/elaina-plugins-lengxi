@@ -920,7 +920,7 @@ _PIP_INDEX_OPTIONS = [
 ]
 
 # 面板可编辑的基座顶层设置 (type: bool=开关 / select=下拉)
-_BASE_SETTINGS = [
+_BASE_SETTINGS: list[dict] = [
     {
         "key": "appid",
         "type": "select",

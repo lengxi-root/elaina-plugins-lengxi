@@ -61,9 +61,9 @@ def _font(size, bold=False):
             f = ImageFont.truetype(path, size)
             _font_cache[key] = f
             return f
-    f = ImageFont.load_default()
-    _font_cache[key] = f
-    return f
+    fallback = ImageFont.load_default()
+    _font_cache[key] = fallback
+    return fallback
 
 
 _S = 1

@@ -39,7 +39,7 @@ def apply_render_hooks():
         ):
             continue
         _hook_renderer(cls)
-        cls._astr_hooked = True
+        setattr(cls, "_astr_hooked", True)
         patched += 1
     if patched:
         log.info(f"[astr基座] 已为 {patched} 个渲染器接入框架 playwright 模块")

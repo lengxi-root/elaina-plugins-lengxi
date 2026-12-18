@@ -40,10 +40,9 @@
 
 同一份入群申请的自动规则、群命令和按钮回调共用审批状态。按钮权限优先查询 QQ 的当前成员身份，查询不可用时读取本地成员记录。入退群事件重投会去重，真实重新加入仍可验证。面板一次保存的群规则与刷屏设置、欢迎语与监控设置分别在同一事务中写入。
 
-用框架开发环境的 Python 在插件仓库根目录运行以下命令，测试使用同级的 `ElainaBot_v2`、临时 SQLite 和模拟 QQ 请求。
+在插件仓库根目录检查面板脚本语法。
 
 ```powershell
-python -m pytest -q groupguard/tests/test_groupguard.py
 node --check groupguard/assets/panel.js
 ```
 

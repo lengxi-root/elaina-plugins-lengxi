@@ -489,7 +489,7 @@ def _iter_log_services() -> list:
     """枚举所有机器人的 log_service (groups_users 存在各机器人 data.db)。"""
     from core.bot.manager import _bot_manager_ref
 
-    out = []
+    out: list[object] = []
     if _bot_manager_ref:
         for bot in _bot_manager_ref._bots.values():
             ls = getattr(bot, "log_service", None)

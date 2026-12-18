@@ -191,7 +191,7 @@ def install():
     # ---- 顶层 / api ----
     astrbot = _new_module("astrbot")
     astrbot.__path__ = []
-    astrbot.logger = logger
+    setattr(astrbot, "logger", logger)
 
     api = _new_module("astrbot.api")
     _export(
@@ -210,7 +210,7 @@ def install():
     api_event = _new_module("astrbot.api.event")
     _export(api_event, **event_attrs)
     api_event.__path__ = []
-    api_event.filter = filter_mod
+    setattr(api_event, "filter", filter_mod)
 
     api_star = _new_module("astrbot.api.star")
     _export(api_star, **star_attrs)
@@ -275,17 +275,17 @@ def install():
         },
     )
 
-    api.message_components = api_msgcomp
-    api.event = api_event
-    api.star = api_star
-    api.all = api_all
-    api.provider = api_provider
-    api.platform = api_platform
+    setattr(api, "message_components", api_msgcomp)
+    setattr(api, "event", api_event)
+    setattr(api, "star", api_star)
+    setattr(api, "all", api_all)
+    setattr(api, "provider", api_provider)
+    setattr(api, "platform", api_platform)
 
     # ---- 核心模块 ----
     core = _new_module("astrbot.core")
-    core.logger = logger
-    core.AstrBotConfig = bridge.AstrBotConfig
+    setattr(core, "logger", logger)
+    setattr(core, "AstrBotConfig", bridge.AstrBotConfig)
     core.__path__ = []
 
     core_provider = _new_module("astrbot.core.provider")
@@ -322,8 +322,8 @@ def install():
         ResultContentType=_Dummy,
         EventMessageType=_cmd.EventMessageType,
     )
-    core_message.components = core_components
-    core_message.message_event_result = core_mer
+    setattr(core_message, "components", core_components)
+    setattr(core_message, "message_event_result", core_mer)
 
     core_star = _new_module("astrbot.core.star")
     _export(core_star, **star_attrs)
@@ -364,15 +364,15 @@ def install():
         get_astrbot_temp_path=_paths.get_astrbot_temp_path,
         get_astrbot_system_tmp_path=_paths.get_astrbot_system_tmp_path,
     )
-    core_utils.session_waiter = core_utils_waiter
-    core_utils.astrbot_path = core_utils_path
+    setattr(core_utils, "session_waiter", core_utils_waiter)
+    setattr(core_utils, "astrbot_path", core_utils_path)
 
     core_config = _new_module("astrbot.core.config")
     core_config.__path__ = []
     _export(core_config, AstrBotConfig=bridge.AstrBotConfig)
     core_config_ac = _new_module("astrbot.core.config.astrbot_config")
     _export(core_config_ac, AstrBotConfig=bridge.AstrBotConfig)
-    core_config.astrbot_config = core_config_ac
+    setattr(core_config, "astrbot_config", core_config_ac)
 
     # ---- 平台模块 ----
     plat = _new_module("astrbot.core.platform")
@@ -408,33 +408,33 @@ def install():
     _export(plat_aiocq_evt, AiocqhttpMessageEvent=AiocqhttpMessageEvent)
 
     # 子包挂到父包属性 (让 import a.b.c 正常解析)
-    astrbot.api = api
-    astrbot.core = core
-    core.message = core_message
-    core.star = core_star
-    core.utils = core_utils
-    core.config = core_config
-    core.platform = plat
-    core.provider = core_provider
-    core.agent = core_agent
-    core_provider.entities = core_provider_entities
-    core_provider.entites = core_provider_entites
-    core_provider.provider = core_provider_provider
-    core_provider.func_tool_manager = core_provider_tools
-    core_agent.tool = core_agent_tool
-    core_star.filter = core_star_filter
-    core_star.star_tools = core_star_tools
-    core_star_filter.event_message_type = core_filter_emt
-    core_star_filter.permission_type = core_filter_perm
-    core_star_filter.command = core_filter_cmd
-    core_star_filter.platform_adapter_type = core_filter_pat
-    plat.sources = plat_sources
-    plat.astr_message_event = plat_ame
-    plat.astrbot_message = plat_abm
-    plat.platform_metadata = plat_meta
-    plat.message_type = plat_mtype
-    plat_sources.aiocqhttp = plat_aiocq
-    plat_aiocq.aiocqhttp_message_event = plat_aiocq_evt
+    setattr(astrbot, "api", api)
+    setattr(astrbot, "core", core)
+    setattr(core, "message", core_message)
+    setattr(core, "star", core_star)
+    setattr(core, "utils", core_utils)
+    setattr(core, "config", core_config)
+    setattr(core, "platform", plat)
+    setattr(core, "provider", core_provider)
+    setattr(core, "agent", core_agent)
+    setattr(core_provider, "entities", core_provider_entities)
+    setattr(core_provider, "entites", core_provider_entites)
+    setattr(core_provider, "provider", core_provider_provider)
+    setattr(core_provider, "func_tool_manager", core_provider_tools)
+    setattr(core_agent, "tool", core_agent_tool)
+    setattr(core_star, "filter", core_star_filter)
+    setattr(core_star, "star_tools", core_star_tools)
+    setattr(core_star_filter, "event_message_type", core_filter_emt)
+    setattr(core_star_filter, "permission_type", core_filter_perm)
+    setattr(core_star_filter, "command", core_filter_cmd)
+    setattr(core_star_filter, "platform_adapter_type", core_filter_pat)
+    setattr(plat, "sources", plat_sources)
+    setattr(plat, "astr_message_event", plat_ame)
+    setattr(plat, "astrbot_message", plat_abm)
+    setattr(plat, "platform_metadata", plat_meta)
+    setattr(plat, "message_type", plat_mtype)
+    setattr(plat_sources, "aiocqhttp", plat_aiocq)
+    setattr(plat_aiocq, "aiocqhttp_message_event", plat_aiocq_evt)
 
     # ---- data.plugins.<app> 别名: 部分插件按 AstrBot 目录结构做绝对 import ----
     import os as _os
@@ -451,7 +451,7 @@ def install():
         data_pkg.__path__ = []
         data_plugins = _new_module("data.plugins")
         data_plugins.__path__ = [_apps_dir]
-        data_pkg.plugins = data_plugins
+        setattr(data_pkg, "plugins", data_plugins)
 
     # ---- 兜底 finder (最后再装, 不影响上面已显式定义的模块) ----
     if not any(isinstance(f, _StubFinder) for f in sys.meta_path):

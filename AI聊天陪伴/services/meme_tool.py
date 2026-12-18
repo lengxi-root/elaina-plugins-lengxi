@@ -128,7 +128,7 @@ async def _download(session: aiohttp.ClientSession, url: str) -> bytes | None:
 
 
 async def _generate(session, key, images, texts, circle):
-    args = {"user_infos": [{"name": "", "gender": "unknown"}]}
+    args: dict[str, object] = {"user_infos": [{"name": "", "gender": "unknown"}]}
     if circle:
         args["circle"] = True
     form = aiohttp.FormData()

@@ -247,6 +247,12 @@ class QQLoginSession:
         self._xlogin_url = ""
         self._pt_openlogin_data = ""
 
+    @property
+    def _session(self) -> aiohttp.ClientSession:
+        if self._http is None or self._http.closed:
+            raise LoginError("登录会话未初始化或已关闭")
+        return self._http
+
     async def _init(self):
         self._http = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=30), headers={"User-Agent": USER_AGENT}
@@ -279,7 +285,7 @@ class QQLoginSession:
             f"s=8&e=0&appid={PT_APP_ID}&type=0&t={time.time():.3f}"
             f"&u1={quote(S_URL, safe='')}&daid={PT_DAID}&pt_3rd_aid={QQ_APP_ID}"
         )
-        async with self._http.get(
+        async with self._session.get(
             PTQRSHOW_URL + "?" + params, headers={"Referer": self._xlogin_url}
         ) as resp:
             data = await resp.read()
@@ -288,7 +294,7 @@ class QQLoginSession:
         self.qrcode = data
 
     def _cookie(self, name: str) -> str:
-        for cookie in self._http.cookie_jar:
+        for cookie in self._session.cookie_jar:
             if cookie.key == name:
                 return cookie.value or ""
         return ""
@@ -314,7 +320,7 @@ class QQLoginSession:
             if self.closed:
                 raise LoginError("登录会话已结束", "QR_CANCELED")
             try:
-                async with self._http.get(
+                async with self._session.get(
                     self._poll_url(), headers={"Referer": self._xlogin_url}
                 ) as resp:
                     text = await resp.text(errors="ignore")
@@ -373,7 +379,7 @@ class QQLoginSession:
             trace.append(hops)
         # 兜底: 登录态已建立时重放一次轮询, 部分流程会直接给出授权跳转
         try:
-            async with self._http.get(
+            async with self._session.get(
                 self._poll_url(), headers={"Referer": self._xlogin_url}
             ) as resp:
                 text = await resp.text(errors="ignore")
@@ -397,7 +403,7 @@ class QQLoginSession:
             if not url or not url.startswith(("http://", "https://")):
                 return "", " ".join(hops + ["stop"])
             try:
-                async with self._http.get(
+                async with self._session.get(
                     url, allow_redirects=False, headers={"Referer": self._xlogin_url}
                 ) as resp:
                     status = resp.status

@@ -28,7 +28,7 @@ _ASSETS = {
     "message-markdown.css": "text/css; charset=utf-8",
 }
 _CATALOG_TTL = 5
-_catalog_cache = {"bots": (), "groups": ()}
+_catalog_cache: dict[str, tuple[dict, ...]] = {"bots": (), "groups": ()}
 _catalog_expires = 0.0
 
 
@@ -89,7 +89,7 @@ def _catalog_data():
             for key in ("bots", "groups")
         }
     managed_group_ids = _managed_group_ids()
-    groups = {}
+    groups: dict[tuple[str, str], dict] = {}
     bot_items = []
     try:
         from core.application import get_app
@@ -99,7 +99,7 @@ def _catalog_data():
         for appid, bot in bots.items():
             appid = str(appid)
             robot_qq = str(getattr(bot, "robot_qq", "") or "")
-            bot_item = {
+            bot_item: dict = {
                 "appid": appid,
                 "name": str(getattr(bot, "name", "") or appid),
                 "robot_qq": robot_qq,

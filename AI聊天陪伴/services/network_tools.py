@@ -128,7 +128,7 @@ class SafeResolver(aiohttp.abc.AbstractResolver):
         resolved = []
         for family_value, _, proto, _, sockaddr in rows:
             address = sockaddr[0]
-            if not _is_public_ip(address):
+            if not isinstance(address, str) or not _is_public_ip(address):
                 raise OSError("目标解析到非公网地址")
             resolved.append(
                 {

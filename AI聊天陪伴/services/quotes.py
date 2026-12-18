@@ -113,7 +113,8 @@ def _lookup(event, ref: str, msg_id: str) -> Quote | None:
     from core.application import get_app
 
     appid = getattr(event, "appid", "")
-    bot = get_app().get_bot(appid) if appid else None
+    app = get_app()
+    bot = app.get_bot(appid) if app and appid else None
     if not bot:
         return None
     group = bool(getattr(event, "is_group", False))

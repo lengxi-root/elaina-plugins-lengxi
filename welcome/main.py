@@ -9,4 +9,4 @@ __plugin_meta__ = {
     "license": "MIT",
 }
 
-from .handlers import welcome as _implementation
+from .handlers import welcome as welcome

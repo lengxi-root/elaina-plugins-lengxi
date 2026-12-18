@@ -231,7 +231,7 @@ def _sent_target_ids(conn, appid, target_type, target_ids):
         )
         return {row["target_id"] for row in rows}
     # 只按联合主键匹配本次目标，不再读取并构建全部历史 ID 集合。
-    matched = set()
+    matched: set[str] = set()
     targets = iter(target_ids)
     while batch := list(islice(targets, _TARGET_QUERY_BATCH)):
         placeholders = ",".join("?" for _ in batch)

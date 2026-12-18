@@ -69,7 +69,7 @@ async def cmd_homepage(event, match):
         return await event.reply(f"<@{event.user_id}> 获取数据失败,请稍后重试")
 
     pdata, err = D.build_homepage_data(profile)
-    if err:
+    if err or pdata is None:
         return await event.reply(f"<@{event.user_id}> ID: {camp_id}, {err}")
     # 回写角色名到绑定, 便于账号看板展示
     if pdata.get("roleName"):
@@ -194,7 +194,7 @@ async def cmd_battle(event, match):
         except Exception:
             return await event.reply(f"<@{event.user_id}> 获取单场战绩详情失败")
         detail, err = D.build_detail_data(d.get("data") or {})
-        if err:
+        if err or detail is None:
             return await event.reply(f"<@{event.user_id}> {err}")
         ok = await render.send_html(
             event,

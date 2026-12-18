@@ -95,7 +95,7 @@ async def api_save_config(request):
     data = body.get("data")
     if not isinstance(data, dict):
         return _fail("数据格式错误", status=400)
-    updates = {}
+    updates: dict[str, object] = {}
     if "test_target" in data:
         target_id = str(data["test_target"] or "").strip()
         if target_id and not target_id.replace("-", "").replace("_", "").isalnum():

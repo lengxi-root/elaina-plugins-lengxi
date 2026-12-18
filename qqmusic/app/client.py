@@ -80,7 +80,7 @@ class QQMusicHTTPError(QQMusicError):
 
 def error_details(exc):
     """只提取可安全记录的诊断字段，不读取异常原文、请求或响应正文。"""
-    result = {'type': type(exc).__name__}
+    result: dict[str, str | int | None] = {'type': type(exc).__name__}
     for field_name in ('code', 'http_status'):
         value = getattr(exc, field_name, None)
         if isinstance(value, int):

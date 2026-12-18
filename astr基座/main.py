@@ -116,7 +116,8 @@ def _setup():
         config = dict(_DEFAULT_CONFIG)
     if config.get("image_host") in ("nature", "xingye", "chatglm"):
         config["image_host"] = "auto"
-        ctx.save_config(config, comments=_CONFIG_COMMENTS)
+        if ctx is not None:
+            ctx.save_config(config, comments=_CONFIG_COMMENTS)
     bridge.set_config(config)
 
     # 2) 数据根目录 (StarTools.get_data_dir 用)

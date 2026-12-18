@@ -223,8 +223,8 @@ def _norm_workflow(w):
     if not isinstance(w, dict):
         return None
     wid = _str(w.get("id")).strip() or f"wf_{int(time.time() * 1000)}"
-    nodes = w.get("nodes") if isinstance(w.get("nodes"), list) else []
-    conns = w.get("connections") if isinstance(w.get("connections"), list) else []
+    nodes = w["nodes"] if isinstance(w.get("nodes"), list) else []
+    conns = w["connections"] if isinstance(w.get("connections"), list) else []
     return {
         "id": wid,
         "name": _str(w.get("name")) or wid,

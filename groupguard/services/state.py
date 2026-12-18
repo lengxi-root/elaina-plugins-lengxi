@@ -12,7 +12,7 @@ verify_cooldown: dict[str, dict[str, Any]] = {}  # 群号和用户号对应重�
 verification_muted: dict[str, set[str]] = {}  # 插件施加的验证临时禁言
 
 _cleanup_task = None
-_recent_membership_events = OrderedDict()
+_recent_membership_events: OrderedDict[tuple[str, str, str, str, str], float] = OrderedDict()
 _MEMBERSHIP_REPEAT_WINDOW = 300
 _MAX_RECENT_MEMBERSHIP_EVENTS = 4096
 

@@ -287,15 +287,16 @@ async def get_camp_build(api, hero_id):
     try:
         import asyncio
 
-        equip_res, fringe_res = await asyncio.gather(
+        responses: list[object] = await asyncio.gather(
             api.get_hero_best_equip(hero_id),
             api.get_hero_fringe_data(hero_id),
             return_exceptions=True,
         )
-        if isinstance(equip_res, Exception):
-            equip_res = None
-        if isinstance(fringe_res, Exception):
-            fringe_res = None
+        equip_raw, fringe_raw = responses
+        equip_res = equip_raw if isinstance(equip_raw, dict) else {}
+
+        fringe_res = fringe_raw if isinstance(fringe_raw, dict) else {}
+
 
         core_equips = []
         for item in ((equip_res or {}).get("data") or {}).get("list") or []:

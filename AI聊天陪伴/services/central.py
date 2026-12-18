@@ -6,7 +6,8 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 
 from . import (
     affinity,
@@ -901,6 +902,7 @@ async def complete(
     humanize_block: str = "",
     before_tool: Callable[[], Awaitable[None]] | None = None,
     voice_state: dict | None = None,
+    stream_reply: Callable[[AsyncIterator[dict]], Awaitable[str]] | None = None,
 ) -> str:
     service = get_service()
     if service is None:
@@ -1025,27 +1027,42 @@ async def complete(
         )
     if media.get("has_images"):
         system_prompt += "\n根据实际画面回答。看不清或无法确认时说明依据和不确定之处。"
-    options = {}
+    options: dict = {}
     wait = (
         config.get("vision_model_timeout_seconds", 60)
         if media.get("has_images")
         else config.get("chat_model_timeout_seconds", 30)
     )
-    if wait and getattr(service, "supports_model_timeout", False) is True:
-        options["model_timeout"] = wait
-    result = await service.complete(
-        messages,
-        **options,
+    options.update(
         system_prompt=system_prompt,
         provider_id=provider_id,
         model=model,
         temperature=config.get("temperature"),
         max_tokens=config.get("max_tokens"),
+        prepare_context=False,
+    )
+    # 流式接口只提供文本。保留带工具请求的完整执行流程和全文审核。
+    if (
+        stream_reply and not tools and not config.get("moderation_enabled")
+        and callable(getattr(service, "stream_complete", None))
+    ):
+        timed = getattr(service, "supports_stream_timeout", False) is True
+        if timed:
+            options.update(consumer_plugin="ai_companion", model_timeout=wait)
+        async with (
+            asyncio.timeout(None if timed else wait or None),
+            aclosing(service.stream_complete(messages, **options)) as events,
+        ):
+            return await stream_reply(events)
+    if wait and getattr(service, "supports_model_timeout", False) is True:
+        options["model_timeout"] = wait
+    result = await service.complete(
+        messages,
+        **options,
         tools=tools or None,
         tool_handler=handle_tool if tools else None,
         max_tool_rounds=config.get("network_tool_rounds", 3),
         consumer_plugin="ai_companion",
         enable_runtime_tools=False,
-        prepare_context=False,
     )
     return str(result.get("text") or "")

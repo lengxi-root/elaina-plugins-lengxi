@@ -311,9 +311,9 @@ def find_font(font_path: str = "") -> str:
         "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
         "/System/Library/Fonts/PingFang.ttc",
     )
-    for candidate in candidates:
-        if Path(candidate).is_file():
-            return candidate
+    for font_name in candidates:
+        if Path(font_name).is_file():
+            return font_name
     for directory in (
         Path("/usr/share/fonts"),
         Path("/usr/local/share/fonts"),

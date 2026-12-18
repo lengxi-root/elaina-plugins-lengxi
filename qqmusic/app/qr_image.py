@@ -18,7 +18,7 @@ def _hosting_context(event):
     app = get_app()
     manager = app.module_manager if app else None
     hosting = manager.get('image_hosting') if manager else None
-    if hosting is None:
+    if app is None or hosting is None:
         raise QRImageError('图床模块未启用，请启用后重新发送 音乐扫码登录')
     bot = app.get_bot(event.appid)
     token_manager = bot.token_manager if bot else getattr(event.sender, '_token_mgr', None)

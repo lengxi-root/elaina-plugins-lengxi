@@ -13,10 +13,10 @@ from ..storage.global_settings import redact_global_forbidden
 from .identity import member_openid
 
 log = get_logger(PLUGIN, "群管欢迎")
-_tasks = set()
-_batches = {}
-_members = {}
-_locks = weakref.WeakValueDictionary()
+_tasks: set[asyncio.Task] = set()
+_batches: dict[tuple[str, str, str], dict] = {}
+_members: dict[tuple[str, str, str], tuple[object, float]] = {}
+_locks: weakref.WeakValueDictionary[tuple[str, str], asyncio.Lock] = weakref.WeakValueDictionary()
 _stopping = False
 
 
@@ -86,7 +86,7 @@ async def enqueue(event):
     _schedule(_flush(batch_key, batch, config["delay_seconds"]))
 
 
-async def _flush(key, batch, delay):
+async def _flush(key, batch: dict, delay):
     try:
         if delay:
             await asyncio.sleep(delay)

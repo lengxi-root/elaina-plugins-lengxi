@@ -828,7 +828,7 @@ async def my_heroes(event, match):
             return await event.reply(f"<@{event.user_id}> {err}")
 
     try:
-        view = await MH.build_my_hero_view(rt.api, camp, qq, limit=limit)
+        view = await MH.build_my_hero_view(rt.api, camp, limit=limit)
     except Exception as e:
         return await event.reply(f"<@{event.user_id}> 我的英雄查询失败: {e}")
     if not view:

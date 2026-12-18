@@ -387,6 +387,7 @@ class PluginSpec:
         self.commands: list[CommandSpec] = []
         self.hooks: list[str] = []  # on_decorating_result 钩子方法名
         self.instance = None
+        self._warned_no_instance = False
 
 
 def register(name="", author="", desc="", version="", repo="", *args, **kwargs):
@@ -631,7 +632,7 @@ def make_wrapper(spec: PluginSpec, cmd: CommandSpec):
         instance = spec.instance
         method = getattr(instance, cmd.method_name, None) if instance else None
         if method is None:
-            if instance is None and not getattr(spec, "_warned_no_instance", False):
+            if instance is None and not spec._warned_no_instance:
                 spec._warned_no_instance = True
                 log.warning(
                     f"[astr基座] [{spec.name}] 未成功实例化 (加载日志中有报错), "

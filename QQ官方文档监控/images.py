@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import inspect
 import io
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
 
 import httpx
@@ -53,6 +53,7 @@ async def _upload_verified(hosting, client, data, size, filename, bot, target) -
     if bot is not None:
         options.update(token_manager=bot.token_manager, sender=bot.sender)
     failures = []
+    beds: Iterable[tuple[str, object | None]]
     if hasattr(hosting, "get_bed"):
         beds = (
             (name, hosting.get_bed(name))
@@ -67,8 +68,11 @@ async def _upload_verified(hosting, client, data, size, filename, bot, target) -
             upload = (
                 hosting.upload_any
                 if bed is None
-                else getattr(bed, "upload_url", None) or bed.upload
+                else getattr(bed, "upload_url", None) or getattr(bed, "upload", None)
             )
+            if not callable(upload):
+                failures.append(f"{name} 缺少上传接口")
+                continue
             params = inspect.signature(upload).parameters
             kwargs = {k: v for k, v in options.items() if k in params}
             if (
