@@ -15,7 +15,7 @@ __plugin_meta__ = {
         "王者荣耀: 营地ID绑定(多账号) + 主页/战绩/单局详情/英雄战力/皮肤查询 "
         "+ 群战绩订阅推送"
     ),
-    "version": "1.1.5",
+    "version": "1.1.6",
     "github": "https://github.com/lengxi-root/elaina-plugins-lengxi",
 }
 
@@ -135,6 +135,7 @@ def get_runtime() -> "PluginRuntime | None":
 @on_load
 async def _on_load():
     global _runtime
+    auth.start_logins()
     _runtime = PluginRuntime(ctx)
     await _runtime.start_push()
 
@@ -142,6 +143,12 @@ async def _on_load():
 @on_unload
 async def _on_unload():
     global _runtime
-    if _runtime:
-        await _runtime.close()
-        _runtime = None
+    from .lib import render
+
+    try:
+        await auth.stop_logins()
+    finally:
+        render.clear_image_cache()
+        runtime, _runtime = _runtime, None
+        if runtime:
+            await runtime.close()

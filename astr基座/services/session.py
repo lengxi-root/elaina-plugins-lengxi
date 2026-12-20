@@ -14,6 +14,18 @@ log = state.log
 _WAITERS: dict[str, asyncio.Queue] = {}
 
 
+def _wake(queue: asyncio.Queue):
+    while not queue.empty():
+        queue.get_nowait()
+    queue.put_nowait(None)
+
+
+def close_waiters():
+    for queue in _WAITERS.values():
+        _wake(queue)
+    _WAITERS.clear()
+
+
 def _session_key(elaina_event) -> str:
     appid = str(getattr(elaina_event, "appid", "") or "")
     uid = str(getattr(elaina_event, "user_id", "") or "")
@@ -53,8 +65,9 @@ def session_waiter(timeout: float = 60, record_history: bool = False, *_a, **_k)
         async def _runner(first_event):
             elaina = getattr(first_event, "message_obj", first_event)
             key = _session_key(elaina)
-            queue: asyncio.Queue = asyncio.Queue()
+            queue: asyncio.Queue = asyncio.Queue(maxsize=32)
             if key in _WAITERS:  # 同一用户重复进入: 顶掉旧的
+                _wake(_WAITERS[key])
                 log.debug(f"[astr基座] session_waiter 覆盖旧等待: {key}")
             _WAITERS[key] = queue
             controller = SessionController(timeout)
@@ -66,6 +79,8 @@ def session_waiter(timeout: float = 60, record_history: bool = False, *_a, **_k)
                         )
                     except asyncio.TimeoutError:
                         raise TimeoutError("session_waiter timeout") from None
+                    if next_event is None:
+                        break
                     try:
                         res = func(controller, AstrMessageEvent(next_event))
                         if inspect.isawaitable(res):
@@ -94,7 +109,9 @@ async def _session_interceptor(event):
     queue = _WAITERS.get(_session_key(event))
     if queue is None:
         return False
-    await queue.put(event)
+    if queue.full():
+        return False  # 消费者积压时交给正常分发流程。
+    queue.put_nowait(event)
     return True
 
 

@@ -1,7 +1,8 @@
 """英雄攻略 (出装 / 英雄关系 / 技能) — 移植自 utils/heroGuide.js。"""
 
 import re
-import time
+
+from core.base.cache import ExpiringCache
 
 # heroskinlist.json 的字段名是混淆的, 集中在这里对照
 PVP_FIELDS = {
@@ -42,22 +43,7 @@ RUNE_COLOR = {"红色铭文": "#d64545", "绿色铭文": "#109e6a", "蓝色铭�
 
 _CATALOG_TTL = 6 * 3600
 _GUIDE_TTL = 6 * 3600
-_cache: dict = {}
-
-
-def _cache_get(key):
-    item = _cache.get(key)
-    if not item:
-        return None
-    value, expire = item
-    if time.time() >= expire:
-        _cache.pop(key, None)
-        return None
-    return value
-
-
-def _cache_set(key, value, ttl):
-    _cache[key] = (value, time.time() + ttl)
+_cache = ExpiringCache(512, unit_bytes=8192, adaptive=True)
 
 
 def item_icon(item_id) -> str:
@@ -90,7 +76,7 @@ def _to_percent(value) -> str:
 
 async def get_hero_catalog(api) -> dict:
     """官网英雄表 (132 条), 按名字/ename 双索引。英雄关系只给 ename, 靠它翻名字。"""
-    hit = _cache_get("pvp:catalog")
+    hit = _cache.get("pvp:catalog")
     if hit:
         return hit
     raw = await api.get_pvp_skin_list()
@@ -114,13 +100,13 @@ async def get_hero_catalog(api) -> dict:
         "byName": {h["name"]: h for h in heroes},
         "byEname": {h["ename"]: h for h in heroes},
     }
-    _cache_set("pvp:catalog", result, _CATALOG_TTL)
+    _cache.put("pvp:catalog", result, _CATALOG_TTL)
     return result
 
 
 async def get_item_map(api) -> dict:
     """装备 ID -> {name, icon}"""
-    hit = _cache_get("pvp:items")
+    hit = _cache.get("pvp:items")
     if hit is not None:
         return hit
     items = await api.get_pvp_item_list()
@@ -135,7 +121,7 @@ async def get_item_map(api) -> dict:
             "price": int(item.get("total_price") or 0),
             "icon": item_icon(item_id),
         }
-    _cache_set("pvp:items", mapping, _CATALOG_TTL)
+    _cache.put("pvp:items", mapping, _CATALOG_TTL)
     return mapping
 
 
@@ -252,7 +238,7 @@ async def get_hero_guide(api, name: str):
     if not hero:
         return None
     key = f"pvp:guide:{hero['ename']}"
-    hit = _cache_get(key)
+    hit = _cache.get(key)
     if hit:
         return hit
     html, item_map, catalog = await _gather(
@@ -266,7 +252,7 @@ async def get_hero_guide(api, name: str):
         "relations": parse_relations(html, catalog["byEname"]),
         "skills": parse_skills(html),
     }
-    _cache_set(key, guide, _GUIDE_TTL)
+    _cache.put(key, guide, _GUIDE_TTL)
     return guide
 
 
@@ -279,7 +265,7 @@ async def _gather(*coros):
 async def get_camp_build(api, hero_id):
     """营地官方的核心装备 + 铭文 (带真实胜率/出场率)。要登录态, 失败返回 None。"""
     key = f"pvp:campbuild:{hero_id}"
-    hit = _cache_get(key)
+    hit = _cache.get(key)
     if hit is not None:
         return hit
 
@@ -353,7 +339,7 @@ async def get_camp_build(api, hero_id):
         result = None
 
     # 失败也缓存 (短 TTL), 免得没登录态时每次查都白打两次营地请求
-    _cache_set(key, result, _GUIDE_TTL if result else 300)
+    _cache.put(key, result, _GUIDE_TTL if result else 300)
     return result
 
 
@@ -429,7 +415,7 @@ def today_str() -> str:
 
 async def get_skin_calendar(api) -> list:
     """皮肤日历: 按上线日期倒序、只保留有日期的条目 (官网皮肤总表自带上线日期)。"""
-    hit = _cache_get("pvp:skinCalendar")
+    hit = _cache.get("pvp:skinCalendar")
     if hit is not None:
         return hit
     import asyncio
@@ -458,7 +444,7 @@ async def get_skin_calendar(api) -> list:
             }
         )
     skins.sort(key=lambda x: x["online"], reverse=True)
-    _cache_set("pvp:skinCalendar", skins, _SKIN_TTL)
+    _cache.put("pvp:skinCalendar", skins, _SKIN_TTL)
     return skins
 
 

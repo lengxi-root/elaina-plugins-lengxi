@@ -28,7 +28,7 @@ __plugin_meta__ = {
     "name": "AstrBot 基座",
     "author": "冷曦",
     "description": "AstrBot 插件适配基座: 直接运行 AstrBot 框架插件 (可加载其插件与配置项)",
-    "version": "2.0.4",
+    "version": "2.0.5",
     "github": "https://github.com/lengxi-root/elaina-plugins-lengxi",
     "homepage": "https://github.com/AstrBotDevs/AstrBot",
     "license": "AGPL-3.0",
@@ -183,6 +183,9 @@ async def _astrbase_on_load():
 @on_unload
 async def _astrbase_on_unload():
     """注销 Web 面板 + 终止插件 + 卸载兼容层。"""
+    from .services.session import close_waiters
+
+    close_waiters()
     try:
         webpanel.teardown()
     except Exception as e:

@@ -12,11 +12,15 @@ from urllib.parse import urlparse
 
 import aiohttp
 
+from core.base.cache import ExpiringCache
+
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _RES = os.path.join(_BASE, "necessary", "resources")
 _HTML_DIR = os.path.join(_RES, "html")
 _render_sem = asyncio.Semaphore(2)
-_remote_img_cache: dict[str, str | None] = {}
+_remote_img_cache = ExpiringCache(16 * 1024 * 1024, unit_bytes=1, max_entries=512, adaptive=True)
+_MAX_DOWNLOAD = 6 * 1024 * 1024
+_MAX_INLINE_BYTES = 16 * 1024 * 1024
 _REMOTE_IMAGE_KEYS = re.compile(
     r"(?:avatar|icon|cover|photo|image|img|hero|skin|rank|role|head|portrait)",
     re.IGNORECASE,
@@ -36,30 +40,22 @@ _READY_JS = (
 _READY_TIMEOUT_MS = 6000
 
 
-# 固定菜单的图床直链缓存: key -> (url, w, h, expire_ts)。
-_LINK_CACHE: dict[str, tuple[str, int, int, float]] = {}
+# 固定菜单的直链和远程图片共用框架的内存预算。
+_LINK_CACHE = ExpiringCache(128, unit_bytes=1024, adaptive=True)
 
 
 def _cache_get(key: str):
-    item = _LINK_CACHE.get(key)
-    if not item:
-        return None
-    url, w, h, exp = item
-    if time.time() >= exp:
-        _LINK_CACHE.pop(key, None)
-        return None
-    return url, w, h
+    return _LINK_CACHE.get(key)
 
 
 def _cache_put(key: str, url: str, w: int, h: int, ttl: int) -> None:
     if key and url and ttl > 0:
-        _LINK_CACHE[key] = (url, w, h, time.time() + ttl)
+        _LINK_CACHE.put(key, (url, w, h), ttl)
 
 
 def _cache_drop(key: str) -> None:
-    """丢掉一条直链缓存 (直链失效时用, 下次重新渲染上传)"""
     if key:
-        _LINK_CACHE.pop(key, None)
+        _LINK_CACHE.discard(key)
 
 
 _MIME = {
@@ -236,31 +232,42 @@ def _shrink_image(raw: bytes) -> tuple[bytes, str]:
         return raw, ""
 
 
+def clear_image_cache():
+    _remote_img_cache.clear()
+    _LINK_CACHE.clear()
+
+
+def _encode_remote_image(raw, content_type, url):
+    raw, forced_mime = _shrink_image(raw)
+    mime = forced_mime or content_type or _guess_image_mime(url)
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+async def _download_image(session, url):
+    async with session.get(url, ssl=False) as resp:
+        mime = (resp.headers.get("Content-Type") or "").split(";", 1)[0]
+        if resp.status != 200 or (mime and not mime.startswith("image/")):
+            return ""
+        if (resp.content_length or 0) > _MAX_DOWNLOAD:
+            return ""
+        raw = bytearray()
+        async for chunk in resp.content.iter_chunked(65536):
+            if len(raw) + len(chunk) > _MAX_DOWNLOAD:
+                return ""
+            raw.extend(chunk)
+    if not raw:
+        return ""
+    return await asyncio.to_thread(_encode_remote_image, raw, mime, url)
+
+
 async def _fetch_remote_image(session, url: str):
-    """抓一张远程图并转 data URI 写缓存。失败写 None (负缓存, 不再重试)。"""
+    """短暂记住失败结果，网络恢复后允许重试。"""
     try:
-        async with session.get(url, ssl=False) as resp:
-            content_type = (resp.headers.get("Content-Type") or "").split(";", 1)[0]
-            if resp.status != 200 or (
-                content_type and not content_type.startswith("image/")
-            ):
-                _remote_img_cache[url] = None
-                return
-            raw = await resp.read()
-            if not raw or len(raw) > 6 * 1024 * 1024:
-                _remote_img_cache[url] = None
-                return
-            raw, forced_mime = await asyncio.to_thread(_shrink_image, raw)
-            mime = forced_mime or (
-                content_type
-                if content_type.startswith("image/")
-                else _guess_image_mime(url)
-            )
-            _remote_img_cache[url] = (
-                f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
-            )
+        data = await _download_image(session, url)
     except Exception:
-        _remote_img_cache[url] = None
+        data = ""
+    _remote_img_cache.put(url, data, 1800 if data else 60, weight=len(url) + len(data))
+    return data
 
 
 # 并发抓图的上限。营地/官网 CDN 承受得住, 又不至于把带宽打满
@@ -271,19 +278,14 @@ _INLINE_MAX_IMAGES = 60
 
 async def _inline_remote_images(value, key: str = "", session=None):
     """把模板数据中的远程图片转成 data URI (避免截图浏览器加载外链失败/变慢)。"""
-    own_session = session is None
-    if own_session:
-        session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=8),
-            headers={"User-Agent": "Mozilla/5.0 ElainaBot renderer"},
-        )
+    urls: dict[str, str | None] = {}
+    budget = _MAX_INLINE_BYTES
 
     def walk(node, k=""):
         """收集远程图 URL (按数据顺序去重)"""
         if _remote_image_key(k, node):
-            if node not in seen:
-                seen.add(node)
-                urls.append(node)
+            if len(urls) < _INLINE_MAX_IMAGES and node not in urls:
+                urls[node] = _remote_img_cache.get(node)
             return
         if isinstance(node, dict):
             for kk, vv in node.items():
@@ -293,31 +295,45 @@ async def _inline_remote_images(value, key: str = "", session=None):
                 walk(vv, k)
 
     def rebuild(node, k=""):
+        nonlocal budget
         if _remote_image_key(k, node):
-            cached = _remote_img_cache.get(node)
-            return cached if cached else node
+            cached = urls.get(node)
+            if cached and len(cached) <= budget:
+                budget -= len(cached)
+                return cached
+            return node
         if isinstance(node, dict):
             return {kk: rebuild(vv, str(kk)) for kk, vv in node.items()}
         if isinstance(node, (list, tuple)):
             return [rebuild(vv, k) for vv in node]
         return node
 
+    walk(value, key)
+    pending = [u for u, data in urls.items() if data is None]
+    if not pending:
+        return rebuild(value, key)
+
+    own_session = session is None
+    if own_session:
+        session = aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=8),
+            headers={"User-Agent": "Mozilla/5.0 ElainaBot renderer"},
+        )
     try:
-        urls: list[str] = []
-        seen: set[str] = set()
-        walk(value, key)
-        pending = [u for u in urls if u not in _remote_img_cache]
-        # 一页内联太多图会把 HTML 撑到十几 MB (set_content 直接卡住)。
-        if len(pending) > _INLINE_MAX_IMAGES:
-            pending = pending[:_INLINE_MAX_IMAGES]
-        if pending:
-            sem = asyncio.Semaphore(_INLINE_CONCURRENCY)
+        sem = asyncio.Semaphore(_INLINE_CONCURRENCY)
+        remaining = budget - sum(len(data) for data in urls.values() if data)
 
-            async def guarded(url):
-                async with sem:
-                    await _fetch_remote_image(session, url)
+        async def guarded(url):
+            nonlocal remaining
+            async with sem:
+                if remaining <= 0:
+                    return
+                data = await _fetch_remote_image(session, url)
+                if len(data) <= remaining:
+                    urls[url] = data
+                    remaining -= len(data)
 
-            await asyncio.gather(*(guarded(u) for u in pending))
+        await asyncio.gather(*(guarded(u) for u in pending))
         return rebuild(value, key)
     finally:
         if own_session:

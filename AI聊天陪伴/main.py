@@ -11,6 +11,7 @@ import time
 import weakref
 from collections import deque
 
+from core.base.cache import ExpiringCache
 from core.base.logger import PLUGIN, get_logger
 from core.plugin.decorators import handler, on_load, on_unload
 from core.plugin.web_pages import register_page, unregister_page
@@ -23,7 +24,7 @@ __plugin_meta__ = {
     "name": "AI 聊天陪伴",
     "author": "ElainaBot",
     "description": "支持多人格、人物集、中央 LLM、情境化语音、风格学习、好感度与主动消息的 Web 面板",
-    "version": "2.7.2",
+    "version": "2.7.3",
     "github": "https://github.com/lengxi-plugins/elaina",
     "license": "MIT",
 }
@@ -41,7 +42,7 @@ MESSAGE_EVENTS = [
 _locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 _last_group_reply: dict[str, float] = {}
 _group_reply_times: dict[str, deque[float]] = {}
-_personality_cache: dict[str, tuple[float, str]] = {}
+_personality_cache = ExpiringCache(4096, adaptive=True)
 _capability_task: asyncio.Task | None = None
 _ICON = (
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" '
@@ -121,18 +122,14 @@ async def _reply_to_user(event, text: str, current: dict | None = None) -> None:
 
 async def _personality_for(event, current: dict) -> dict | None:
     scope = user_context_scope(event)
-    now = time.monotonic()
-    cached = _personality_cache.get(scope)
-    if cached is not None and now - cached[0] < 600:
-        personality_id = cached[1]
-    else:
-        personality_id = await asyncio.to_thread(store.get_personality, scope)
-        _personality_cache[scope] = (now, personality_id)
-        if len(_personality_cache) > 4096:
-            cutoff = now - 3600
-            for key, (seen_at, _value) in list(_personality_cache.items()):
-                if seen_at < cutoff:
-                    _personality_cache.pop(key, None)
+    personality_id = _personality_cache.get(scope)
+    if personality_id is None:
+        loaded = await asyncio.to_thread(store.get_personality, scope)
+        # 查库期间用户可能已经切换人格。
+        personality_id = _personality_cache.get(scope)
+        if personality_id is None:
+            personality_id = loaded
+            _personality_cache.put(scope, personality_id, 600)
     return config.active_personality(
         current, personality_id
     ) or config.active_personality(current)
@@ -498,6 +495,14 @@ async def cleanup() -> None:
     _group_reply_times.clear()
 
 
+def _prune_group_replies() -> None:
+    cutoff = time.monotonic() - max(3600, config.get_value("group_reply_cooldown_seconds", 0))
+    for scope in list(_group_reply_times):
+        if _last_group_reply.get(scope, 0) <= cutoff:
+            _group_reply_times.pop(scope, None)
+            _last_group_reply.pop(scope, None)
+
+
 async def _watch_ai_service() -> None:
     next_prune = time.monotonic() + 300
     while True:
@@ -505,6 +510,7 @@ async def _watch_ai_service() -> None:
         if time.monotonic() >= next_prune:
             next_prune = time.monotonic() + 300
             try:
+                _prune_group_replies()
                 await asyncio.to_thread(store.prune_expired, config.get_value("context_expire_seconds", 86400))
                 await asyncio.to_thread(store.prune_auto_memories, config.get_value("auto_memory_retention_days", 90))
             except Exception as error:
@@ -606,7 +612,7 @@ async def personality_command(event, match) -> None:
         return
     scope = user_context_scope(event)
     await asyncio.to_thread(store.set_personality, scope, personality_id)
-    _personality_cache[scope] = (time.monotonic(), personality_id)
+    _personality_cache.put(scope, personality_id, 600)
     await _reply_to_user(event, f"你的陪伴人格已切换为「{personality['name']}」。")
 
 

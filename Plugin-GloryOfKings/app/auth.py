@@ -10,11 +10,32 @@ from ..lib import qq_login as QQ
 from ..lib import render
 from ..lib.handlers import handler
 
-# 每个用户同时仅允许一个进行中的扫码会话
-_login_locks: dict = {}
-_LOGIN_COOLDOWN = 10
+# 同一用户的个人和全局微信登录互斥，直到出码失败或轮询结束。
+_wx_logins: dict[str, asyncio.Task] = {}
 _bg_tasks: set = set()
 _qq_sessions: dict = {}
+_stopping = False
+
+
+def start_logins():
+    global _stopping
+    _stopping = False
+
+
+async def stop_logins():
+    global _stopping
+    _stopping = True
+    tasks = tuple(_bg_tasks)
+    sessions = [s for s in _qq_sessions.values() if s is not None]
+    _qq_sessions.clear()
+    _wx_logins.clear()
+    for task in tasks:
+        task.cancel()
+    try:
+        await asyncio.gather(*tasks, return_exceptions=True)
+    finally:
+        # 也处理刚创建、尚未进入轮询协程的会话。
+        await asyncio.gather(*(s.close() for s in sessions if not s.closed), return_exceptions=True)
 
 
 def _get_runtime():
@@ -40,22 +61,37 @@ def _track(coro):
 # ==================== 扫码登录 ====================
 
 
+def _track_wx(qq, coro):
+    task = _track(coro)
+    _wx_logins[qq] = task
+
+    def release(done):
+        # 出码任务结束时，轮询可能已经接手，不能清掉新任务。
+        if _wx_logins.get(qq) is done:
+            _wx_logins.pop(qq)
+
+    task.add_done_callback(release)
+    return task
+
+
 async def _start_login(event, *, is_global: bool):
-    rt = _get_runtime()
-    if not rt:
+    if not _get_runtime() or _stopping:
         return
     qq = str(event.user_id)
-    now = time.time()
-    if qq in _login_locks and now - _login_locks[qq] < _LOGIN_COOLDOWN:
-        return await event.reply(f"<@{event.user_id}> 你刚发起过扫码, 请稍后再试")
-    _login_locks[qq] = now
+    if qq in _wx_logins:
+        return await event.reply(f"<@{qq}> 当前已有微信扫码登录任务，请先完成或等待超时")
+    await _track_wx(qq, _send_login_code(event, qq, is_global))
 
+
+async def _send_login_code(event, qq, is_global):
     try:
         session_info = await A.create_login_session()
     except Exception:
-        _login_locks.pop(qq, None)
-        return await event.reply(f"<@{event.user_id}> 获取登录二维码失败, 请稍后重试")
+        await event.reply(f"<@{event.user_id}> 获取登录二维码失败, 请稍后重试")
+        return
 
+    if _stopping or _wx_logins.get(qq) is not asyncio.current_task():
+        return
     ok = await render.send_html(
         event,
         "scanCodeLogin.html",
@@ -64,13 +100,11 @@ async def _start_login(event, *, is_global: bool):
         name_hint="login",
     )
     if not ok:
-        _login_locks.pop(qq, None)
-        return await event.reply(
-            f"<@{event.user_id}> 生成登录二维码图片失败, 请稍后重试"
-        )
+        await event.reply(f"<@{event.user_id}> 生成登录二维码图片失败, 请稍后重试")
+        return
 
-    sender = event._sender
-    _track(_poll_and_finish(event, sender, qq, session_info, is_global))
+    if not _stopping and _wx_logins.get(qq) is asyncio.current_task():
+        _track_wx(qq, _poll_and_finish(event, event._sender, qq, session_info, is_global))
 
 
 async def _poll_and_finish(event, sender, qq, session_info, is_global):
@@ -83,9 +117,9 @@ async def _poll_and_finish(event, sender, qq, session_info, is_global):
     except Exception:
         await _safe_reply(sender, event, f"<@{qq}> 扫码登录异常, 请稍后重试")
         return
-    finally:
-        _login_locks.pop(qq, None)
 
+    if _stopping or _wx_logins.get(qq) is not asyncio.current_task():
+        return
     account = result["account"]
     user_id = account.get("userId")
     nickname = account.get("nickname") or account.get("snsnickname") or user_id
@@ -140,19 +174,26 @@ async def cmd_wx_global_login(event, match):
 
 async def _start_qq_login(event, *, is_global: bool):
     rt = _get_runtime()
-    if not rt:
+    if not rt or _stopping:
         return
     qq = str(event.user_id)
     if qq in _qq_sessions:
         return await event.reply(
             f"<@{qq}> 当前已有 QQ 扫码登录任务，请先完成或等待超时"
         )
+    _qq_sessions[qq] = None
     try:
         session = await QQ.create_login_session()
-    except QQ.LoginError as exc:
-        return await event.reply(f"<@{qq}> {exc}")
-    except Exception as exc:
-        return await event.reply(f"<@{qq}> 获取 QQ 登录二维码失败: {exc}")
+    except BaseException as exc:
+        _qq_sessions.pop(qq, None)
+        if isinstance(exc, QQ.LoginError):
+            return await event.reply(f"<@{qq}> {exc}")
+        if isinstance(exc, Exception):
+            return await event.reply(f"<@{qq}> 获取 QQ 登录二维码失败: {exc}")
+        raise
+    if _stopping or qq not in _qq_sessions:
+        await session.close()
+        return
     _qq_sessions[qq] = session
     try:
         caption = f"<@{qq}> 请用手机 QQ 扫码并确认授权登录王者营地 (180秒内有效)"
@@ -161,11 +202,14 @@ async def _start_qq_login(event, *, is_global: bool):
         else:
             qr = __import__("base64").b64encode(session.qrcode).decode("ascii")
             await event.reply(f"{caption}\nbase64://{qr}")
-    except Exception:
+    except BaseException as exc:
         _qq_sessions.pop(qq, None)
         await session.close()
+        if not isinstance(exc, Exception):
+            raise
         return await event.reply(f"<@{qq}> 发送 QQ 登录二维码失败")
-    _track(_poll_qq_login(event, session, qq, is_global))
+    if _qq_sessions.get(qq) is session and not _stopping:
+        _track(_poll_qq_login(event, session, qq, is_global))
 
 
 async def _poll_qq_login(event, session, qq: str, is_global: bool):

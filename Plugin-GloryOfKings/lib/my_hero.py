@@ -1,8 +1,9 @@
 """我的英雄列表 + 荣耀称号墙 — 移植自 myHeroList.js / heroMedalWall.js / heroMedals.js"""
 
 import re
-import time
 from typing import Any
+
+from core.base.cache import ExpiringCache
 
 from .hero_list import (
     _IMG_CROP,
@@ -20,17 +21,7 @@ SCAN_COUNT = 15
 MAX_SCAN = 30
 MEDAL_TTL = 1800
 
-_medal_cache: dict = {}
-
-
-def _cache_get(key, ttl: int):
-    item = _medal_cache.get(key)
-    if not item:
-        return None
-    value, at = item
-    if time.time() - at >= ttl:
-        return None
-    return value
+_medal_cache = ExpiringCache(2048, unit_bytes=2048, adaptive=True)
 
 
 def _int(value) -> int:
@@ -173,7 +164,7 @@ def pending_medal_count(role_id: str, heroes: list) -> int:
     pending = 0
     for hero in heroes:
         hero_id = str(hero.get("heroId") or "")
-        if hero_id and _cache_get(f"medal:{role_id}:{hero_id}", MEDAL_TTL) is None:
+        if hero_id and _medal_cache.get(f"medal:{role_id}:{hero_id}") is None:
             pending += 1
     return pending
 
@@ -187,7 +178,7 @@ async def fetch_hero_medals(api, role_id: str, heroes: list, ctx: dict) -> dict:
         hero_id = str(hero.get("heroId") or "")
         if not hero_id:
             continue
-        cached = _cache_get(f"medal:{role_id}:{hero_id}", MEDAL_TTL)
+        cached = _medal_cache.get(f"medal:{role_id}:{hero_id}")
         if cached is not None:
             result[hero_id] = cached
             continue
@@ -200,7 +191,7 @@ async def fetch_hero_medals(api, role_id: str, heroes: list, ctx: dict) -> dict:
             )
             items = ((res or {}).get("data") or {}).get("medalList")
             items = items if isinstance(items, list) else []
-            _medal_cache[f"medal:{role_id}:{hero_id}"] = (items, time.time())
+            _medal_cache.put(f"medal:{role_id}:{hero_id}", items, MEDAL_TTL)
             result[hero_id] = items
         except Exception:
             # 单个英雄失败不缓存 (下次还有机会), 也不打断整轮

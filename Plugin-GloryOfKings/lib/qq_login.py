@@ -276,7 +276,7 @@ class QQLoginSession:
                 await resp.read()
             # 3. 出码
             await self._fetch_qrcode()
-        except Exception:
+        except BaseException:
             await self.close()
             raise
 

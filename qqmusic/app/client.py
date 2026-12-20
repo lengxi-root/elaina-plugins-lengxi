@@ -15,7 +15,6 @@ import math
 import re
 import secrets
 import time
-from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,6 +24,8 @@ from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse
 from uuid import uuid4
 
 import aiohttp
+
+from core.base.cache import ExpiringCache
 
 MUSICU_URL = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
 SEARCH_ENDPOINTS = (MUSICU_URL, 'https://u6.y.qq.com/cgi-bin/musicu.fcg')
@@ -347,7 +348,7 @@ class QQMusicService:
         self.login_lock = asyncio.Lock()
         self.refresh_lock = asyncio.Lock()
         self.search_lock = asyncio.Lock()
-        self.search_cache = OrderedDict()
+        self.search_cache = ExpiringCache(64, unit_bytes=16384, adaptive=True)
         self.search_last_request = 0.0
         self.refresh_error = ''
         self.device_id = self.config.get('device_id') or secrets.token_hex(18)
@@ -1034,14 +1035,10 @@ class QQMusicService:
         async with self.search_lock:
             key = (keyword, limit)
             cached = self.search_cache.get(key)
-            if cached and time.monotonic() - cached[0] < SEARCH_CACHE_TTL:
-                self.search_cache.move_to_end(key)
-                return list(cached[1])
+            if cached is not None:
+                return list(cached)
             tracks = await self._search_uncached(keyword, limit)
-            self.search_cache[key] = (time.monotonic(), tracks)
-            self.search_cache.move_to_end(key)
-            while len(self.search_cache) > 64:
-                self.search_cache.popitem(last=False)
+            self.search_cache.put(key, tracks, SEARCH_CACHE_TTL)
             return list(tracks)
 
     async def _search_uncached(self, keyword, limit):
