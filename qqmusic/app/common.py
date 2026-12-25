@@ -1,14 +1,15 @@
 """点歌回复与会话搜索缓存。"""
 
 import json
-import logging
 import time
 from collections import OrderedDict
 from typing import Any
 
+from core.base.logger import PLUGIN, get_logger
+
 from .client import QQMusicError, QQMusicNetworkError, error_details, is_rate_limited
 
-_log = logging.getLogger(__name__)
+_log = get_logger(PLUGIN, '音乐点歌')
 _BTN = [[{'text': '再点一首', 'data': '点歌', 'enter': False, 'style': 1}]]
 _LOGIN_BTN = [[
     {'text': '音乐扫码登录', 'data': '音乐扫码登录', 'enter': True, 'style': 1},
@@ -82,10 +83,8 @@ async def _reply_api_error(event, exc, action):
     diagnostics = {'error': error_details(exc)}
     if isinstance(exc, QQMusicError) and exc.attempts:
         diagnostics['attempts'] = exc.attempts
-    if action == '点歌':
-        _log.error('点歌请求失败：%s；诊断：%s', exc, json.dumps(diagnostics, ensure_ascii=False), exc_info=True)
-    else:
-        _log.warning('%s请求失败：%s', action, json.dumps(diagnostics, ensure_ascii=False))
+    log = _log.error if action == '点歌' else _log.warning
+    log('%s请求失败：%s', action, json.dumps(diagnostics, ensure_ascii=False))
     if action in ('点歌', '听歌'):
         return await _reply_music_error(event)
     return await _reply(event, f'<@{uid}> {message}', buttons=_BTN)

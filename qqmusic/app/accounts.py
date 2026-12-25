@@ -403,7 +403,7 @@ class AccountManager:
                         result = await client.audio_url(track, preferred, _retry_login=False)
                         if result and result[0]:
                             return result
-                        raise QQMusicError('没有拿到可播放地址')
+                        raise QQMusicError('没有拿到可播放地址', reason='no_playback_url')
                     except QQMusicError as exc:
                         last_error = exc
                 # vkey 空地址或版权拒绝不能证明失效，另向登录接口确认。
@@ -415,7 +415,7 @@ class AccountManager:
                                 result = await self._client(account_id, record).audio_url(track, preferred, _retry_login=False)
                                 if result and result[0]:
                                     return result
-                                last_error = QQMusicError('没有拿到可播放地址')
+                                last_error = QQMusicError('没有拿到可播放地址', reason='no_playback_url')
                             except QQMusicError as exc:
                                 last_error = exc
                 if tier == 'normal':
@@ -424,7 +424,7 @@ class AccountManager:
         if paid:
             if last_error:
                 raise last_error
-            raise QQMusicError('没有拿到可播放地址：当前没有可用的绿钻账号')
+            raise QQMusicError('没有拿到可播放地址：当前没有可用的绿钻账号', reason='no_vip_account')
         try:
             return await self.guest.audio_url(track, preferred, _retry_login=False)
         except QQMusicError as exc:

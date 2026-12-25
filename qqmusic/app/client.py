@@ -28,7 +28,7 @@ import aiohttp
 from core.base.cache import ExpiringCache
 
 MUSICU_URL = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
-SEARCH_ENDPOINTS = (MUSICU_URL, 'https://u6.y.qq.com/cgi-bin/musicu.fcg')
+MUSICU_ENDPOINTS = (MUSICU_URL, 'https://u6.y.qq.com/cgi-bin/musicu.fcg')
 SEARCH_CACHE_TTL = 30
 LEGACY_MUSIC_URL = 'https://u6.y.qq.com/cgi-bin/musics.fcg'
 PTQRSHOW_URL = 'https://ssl.ptlogin2.qq.com/ptqrshow'
@@ -87,14 +87,17 @@ def error_details(exc):
         if isinstance(value, int):
             result[field_name] = value
     reason = getattr(exc, 'reason', '')
-    if reason in ('network', 'http_status', 'invalid_json', 'invalid_response', 'missing_operation', 'missing_song_list', 'api_code'):
+    if reason in (
+        'network', 'http_status', 'invalid_json', 'invalid_response', 'missing_operation', 'missing_song_list', 'api_code',
+        'no_vip_account', 'missing_quality', 'empty_vkey', 'unmatched_vkey', 'audio_unavailable', 'no_playback_url',
+    ):
         result['reason'] = reason
     endpoint = getattr(exc, 'endpoint', '')
     # 只保留腾讯音乐网关名称，不记录带签名的播放地址或 URL 查询参数。
-    if endpoint in SEARCH_ENDPOINTS:
+    if endpoint in MUSICU_ENDPOINTS:
         result['host'] = urlparse(endpoint).hostname
     operation = getattr(exc, 'operation', '')
-    if operation in ('DoSearchForQQMusicMobile', 'DoSearchForQQMusicDesktop'):
+    if operation in ('DoSearchForQQMusicMobile', 'DoSearchForQQMusicDesktop', 'UrlGetVkey'):
         result['operation'] = operation
     return result
 
@@ -1284,7 +1287,7 @@ class QQMusicService:
     async def audio_url(self, track: dict[str, Any], preferred: int = 8, *, _retry_login: bool = True) -> tuple[str, dict[str, Any]]:
         qualities = track.get('qualities') or []
         if not qualities:
-            raise QQMusicError('该歌曲没有可用音质信息')
+            raise QQMusicError('该歌曲没有可用音质信息', reason='missing_quality')
         try:
             preferred = max(0, min(int(preferred), 10))
         except (TypeError, ValueError):
@@ -1316,25 +1319,34 @@ class QQMusicService:
                 },
             },
         }
-        last_error = ''
-        auth_failed = False
-        endpoints = (MUSICU_URL, 'https://u6.y.qq.com/cgi-bin/musicu.fcg')
-        for endpoint in endpoints:
+        attempts = []
+        auth_error = None
+        for endpoint in MUSICU_ENDPOINTS:
             try:
                 response = await self._musicu(body, authenticated=authenticated, endpoint=endpoint)
                 urls = dict(self._vkey_results(response))
+                reason = 'unmatched_vkey' if urls else 'empty_vkey'
                 for filename, quality in files:
                     url = urls.get(filename)
-                    if url and await self._audio_available(url):
+                    if not url:
+                        continue
+                    reason = 'audio_unavailable'
+                    if await self._audio_available(url):
                         return url, {**quality, 'filename': filename}
+                error = QQMusicError('没有拿到可播放地址', reason=reason)
             except QQMusicError as exc:
-                last_error = str(exc)
-                auth_failed = auth_failed or isinstance(exc, QQMusicAPIError) and exc.code in (1000, 104400, 104401)
-        if authenticated and auth_failed and _retry_login and self.config.get('auto_refresh', True) and await self.try_refresh():
+                error = exc
+                if authenticated and isinstance(exc, QQMusicAPIError) and exc.code in (1000, 104400, 104401):
+                    auth_error = exc
+            error.endpoint = endpoint
+            error.operation = 'UrlGetVkey'
+            attempts.append(error_details(error))
+        if auth_error and _retry_login and self.config.get('auto_refresh', True) and await self.try_refresh():
             return await self.audio_url(track, preferred, _retry_login=False)
-        if authenticated and auth_failed:
-            raise QQMusicAPIError('QQ音乐播放接口报告登录态失效', 1000)
-        raise QQMusicError('没有拿到可播放地址：' + (last_error or '该账号无权播放所选音质，或歌曲受版权、会员、地区限制'))
+        # 账号管理器需要识别登录失效。其余情况保留最后一次错误和两个网关的脱敏摘要。
+        failure = auth_error or error
+        failure.attempts = attempts
+        raise failure
 
     async def _audio_available(self, url: str) -> bool:
         session = await self._ensure_http()
