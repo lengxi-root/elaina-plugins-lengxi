@@ -1,0 +1,64 @@
+--- a/tasks/currency_wars/CurrencyWars.py
++++ b/tasks/currency_wars/CurrencyWars.py
+@@ -769,4 +769,5 @@
+                         logger.warning(f"OCR识别到角色名称：{name}，但未在角色列表中找到匹配项")
+                         target_character_list[index] = Characters.new_character(name)  # 新增临时角色
++                        self.operator.click_point(0.3, 0.5, trace=True)  # 未知角色也要关闭信息框
+                         continue
+                     if count_stars and not char.is_npc:
+@@ -1004,4 +1005,48 @@
+         return next((i for i, c in enumerate(self.in_hand_character) if c is None), None)
+
++    def _cw_obstruction(self) -> str:
++        """仅在确认详情页或备战侧栏时允许恢复操作。"""
++        def read(x1, y1, x2, y2):
++            rows = self.operator.ocr(from_x=x1, from_y=y1, to_x=x2, to_y=y2,
++                                     confidence=0.78, trace=False)
++            return "".join("".join(row[1].split()) for row in rows or ())
++
++        if "角色详情" in read(0.017, 0.025, 0.195, 0.11):
++            menu = read(0.066, 0.10, 0.168, 0.658)
++            if sum(label in menu for label in ("光锥", "行迹", "遗器", "星魂")) >= 2:
++                return "detail"
++        if self.operator.locate(CWIMG.PREPARATION_STAGE) is not None:
++            panel = read(0.715, 0.694, 0.987, 0.889)
++            if "详情" in panel and ("出售" in panel or "推荐" in panel):
++                return "card"
++        return ""
++
++    def _wait_battle_button(self, labels, region):
++        """保留正常识别流程，遮挡消除后重新核实阵容及按钮位置。"""
++        result = self.operator.wait_ocr_any(labels, **region)
++        refreshed = False
++        for attempt in range(1, 4):
++            if result[0] != -1:
++                return result
++            overlay = self._cw_obstruction()
++            if not overlay:
++                break
++            if overlay == "detail":
++                logger.warning(f"货币战争检测到角色详情，返回备战（{attempt}/3）")
++                self.operator.press_key("esc")
++            else:
++                logger.warning(f"货币战争检测到角色信息栏，收起侧栏（{attempt}/3）")
++                self.operator.click_point(0.3, 0.5, trace=False)
++            self.operator.sleep(1.5)
++            result = self.operator.wait_ocr_any(labels, timeout=5, **region)
++            if result[0] == 0 and not refreshed and self.operator.locate(CWIMG.PREPARATION_STAGE) is not None:
++                logger.info("货币战争已返回备战，重新核对出战阵容")
++                self.refresh_character()
++                self.get_in_hand_area(True)
++                refreshed = True
++                # 角色检查会改变页面，不能使用检查前的旧按钮坐标。
++                result = self.operator.wait_ocr_any(labels, timeout=5, **region)
++        return result
++
+     def battle(self) -> bool:
+         # 按钮偶现点击不生效：点击后需确认按钮消失，未消失则重试
+@@ -1014,5 +1059,5 @@
+             # 此时点击出战不会生效，先处理掉事件再继续
+             self.handle_special_event()
+-            index, box = self.operator.wait_ocr_any(button_labels, **button_region)
++            index, box = self._wait_battle_button(button_labels, button_region)
+             if index == -1:
+                 # 没有识别到任何已知按钮
