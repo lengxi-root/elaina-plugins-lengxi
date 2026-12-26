@@ -5,6 +5,7 @@ import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 import aiohttp
 
@@ -13,6 +14,14 @@ from .automation import build_task
 _BASE = 'http://127.0.0.1:5073/api'
 _TOKEN_FILE = '/etc/elaina-sra/token'
 _STATUS = {'idle': '空闲', 'running': '运行中', 'completed': '已完成', 'failed': '失败', 'stopped': '已停止'}
+TASKS = {
+    'startGame': ('启动游戏', 'StartGameTask'),
+    'trailblazePower': ('开拓力', 'TrailblazePowerTask'),
+    'receiveRewards': ('领取奖励', 'ReceiveRewardsTask'),
+    'cosmicStrife': ('旷宇纷争', 'CosmicStrifeTask'),
+    'missionAccomplished': ('完成后操作', 'MissionAccomplishTask'),
+}
+BUSY = '已有任务在运行，本次请求未排队。请等当前任务结束后再运行整套配置。'
 _AUTOMATION = ('自动清体力', '刷一次', '领取奖励', '清日常')
 _KEYS = {key: key for key in 'wasdfmv1234'}
 # SRA BrowserOperator 仅转换 Esc 和功能键，回车和空格使用 WebDriver 键值。
@@ -47,7 +56,7 @@ async def _request(client, route, payload=None, *, method=None):
         if response.status == 409 and route.startswith('/configs/'):
             raise SRAError('配置名已存在，请刷新列表后重试。')
         if response.status == 409:
-            raise SRAError('已有任务在运行，请先查看「星铁状态」。')
+            raise SRAError(BUSY)
         if response.status == 429:
             raise SRAError('SRA 请求过于频繁，请稍后再试。')
         if response.status == 404 and route == _QR:
@@ -121,6 +130,80 @@ def _operator(command, arg):
     return {'method': 'press_key', 'params': {'key': key}}
 
 
+def enabled_tasks(data):
+    return [key for key in TASKS if isinstance(data.get(key), dict) and data[key].get('enabled') is True]
+
+
+def task_summary(keys):
+    if not keys:
+        raise SRAError('此配置没有启用任何任务，请先在自动化配置中启用任务并保存。')
+    summary = ' → '.join(TASKS[k][0] for k in keys)
+    return summary + ('（仅启动，不会自动清体力或领奖）' if keys == ['startGame'] else '')
+
+
+def _known_task(unit):
+    if not isinstance(unit, str):
+        return ''
+    return next((title for title, task in TASKS.values() if unit in (title, task)), '')
+
+
+async def task_status(client):
+    """只返回白名单内的状态。单项模式会重置 unit，必要时用本次启动后的固定日志标志判断。"""
+    data = await _request(client, '/task/status')
+    status = data.get('status') if isinstance(data, dict) else None
+    if not isinstance(status, str) or status not in _STATUS:
+        raise SRAError('无法识别助手任务状态。')
+    mode = data.get('mode')
+    configs = data.get('configs')
+    if mode == 'run' and isinstance(configs, list) and len(configs) == 1 and str(configs[0]).startswith('_api_'):
+        mode = 'quick'
+    label = {'single': '单项', 'run': '配置', 'quick': '快捷'}.get(mode, '助手') + '任务'
+    task = _known_task(data.get('unit'))
+    stage = ''
+    if status == 'running' and mode == 'single' and not task:
+        # 如果日志已轮换或丢失，不把之前的场次误报为本次任务。
+        try:
+            logs = await _request(client, '/backend/logs?count=100')
+            markers = {'启动游戏任务开始': '启动游戏', '前往生存索引页面': '开拓力', '领取奖励': '领取奖励', '执行任务：旷宇纷争': '旷宇纷争'}
+            steps = {
+                '正在排队': '等待云游戏排队',
+                '等待战斗结束': '等待战斗结束',
+                '开始战斗': '战斗中',
+                '使用扫码登录云游戏': '正在登录',
+                '登录成功': '正在进入游戏',
+            }
+            recent = None
+            for line in logs if isinstance(logs, list) else []:
+                if not isinstance(line, str):
+                    continue
+                msg = line.split('|', 2)[-1].strip()
+                if msg == 'TaskManager thread started':
+                    recent = []
+                elif recent is not None:
+                    recent.append(msg)
+            for msg in recent or []:
+                if not task:
+                    task = next((title for prefix, title in markers.items() if msg.startswith(prefix)), '')
+                stage = next((text for prefix, text in steps.items() if msg.startswith(prefix)), stage)
+        except (SRAError, aiohttp.ClientError, TimeoutError, ValueError):
+            pass
+    progress = data.get('progress')
+    suffix = ''
+    if mode == 'run' and status == 'running' and isinstance(progress, list) and len(progress) == 2 and all(type(n) is int for n in progress):
+        position, total = progress
+        if 0 <= position < total:
+            suffix = f' · 第 {position + 1}/{total} 项'
+    message = label + _STATUS[status] + suffix
+    if task and status == 'running':
+        message += ' · ' + task
+    if stage:
+        message += ' · ' + stage
+    note = ''
+    if mode == 'single' and status in ('running', 'completed'):
+        note = '单项只执行一次任务，不会接着跑整套配置。'
+    return dict(status=status, mode=mode if mode in ('run', 'single', 'quick') else '', message=message, note=note)
+
+
 async def _configs(client, command, arg):
     names = await _request(client, '/configs')
     if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
@@ -142,22 +225,17 @@ async def _configs(client, command, arg):
             name = visible[int(name) - 1]
         if name not in visible:
             raise SRAError('找不到该配置，请查看「星铁配置列表」。')
+        config = await _request(client, '/configs/' + quote(name, safe=''))
+        plan = task_summary(enabled_tasks(config))
         payload = {'configName': name}
     await _request(client, '/task/run', payload)
-    return '已按保存的设置提交' + (f'配置「{name}」。' if payload else '全部配置。')
+    return f'已提交配置「{name}」\n{plan}' if payload else '已提交全部配置。'
 
 
 async def _execute(client, command, arg, group, token):
     if command == '状态':
-        data = await _request(client, '/task/status')
-        status = data.get('status') if isinstance(data, dict) else None
-        if not isinstance(status, str) or status not in _STATUS:
-            raise SRAError('无法识别助手任务状态。')
-        progress = data.get('progress')
-        suffix = ''
-        if isinstance(progress, list) and len(progress) == 2 and all(type(n) is int for n in progress) and progress[1] > 0:
-            suffix = f'（{progress[0]}/{progress[1]}）'
-        return '助手任务' + _STATUS[status] + suffix + '。用「星铁截图」查看游戏画面。'
+        state = await task_status(client)
+        return state['message'] + '。' + state['note'] + '用「星铁截图」查看画面。'
     if command == '任务日志':
         count = log_count(arg)
         return _logs(await _request(client, f'/backend/logs?count={count}'), count, token)
@@ -176,7 +254,7 @@ async def _execute(client, command, arg, group, token):
         return await _configs(client, command, arg)
     if command == '启动':
         await _request(client, '/task/single', {'taskName': 'StartGameTask', 'configName': 'Default'})
-        return '已请求启动云星铁。需要扫码时请私聊发送「星铁登录码」。'
+        return '已提交单项「启动游戏」。此项结束后不会继续执行其他任务。需要扫码时请私聊发送「星铁登录码」。'
     if command == '登录码':
         qr = await _request(client, _QR)
         if not qr:

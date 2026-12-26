@@ -79,6 +79,17 @@ dialog .buttons{justify-content:flex-end;margin-top:20px}
 #toast.error,.error{color:var(--danger)}#toast.error{border-color:#f7c8d0;background:#fff3f4}
 @media(max-width:850px){main{padding:12px}.layout{grid-template-columns:1fr}.card{padding:15px}.stack{gap:12px}.layout,main{gap:12px}}
 @media(max-width:520px){main{padding:8px}.card{padding:13px}.heading{margin-bottom:12px}.top{gap:10px}.top .actions{width:100%}.top .status{margin-right:auto}.top button{padding:5px 9px}.actions{gap:5px}button{padding:6px 10px}.keys button{flex:1 1 10%}.caption{font-size:11.5px}.brand{width:38px;height:38px}.screen-foot{gap:8px}.switch{font-size:12px}h1{font-size:19px}h2{font-size:14px}}
+.plan-row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:9px;padding:9px 0;border-top:1px solid var(--border);font-size:13px}
+.plan-row>span,#planCount{padding:3px 5px;font-size:12px;font-weight:600;color:#4855cf;background:var(--light);border-radius:7px;text-align:center}
+.plan-row b{font-weight:600}
+.plan-row .caption,#planList>strong{display:block;overflow-wrap:anywhere}
+.plan-row button{color:#b73d54}
+.plan-row button:hover:not(:disabled){color:var(--danger);background:#fff2f5}
+.plan-note,#taskState{font-size:12px;color:#885a12;background:#fff7e6;padding:8px 11px;border-radius:7px;margin:5px 0}
+#planList{max-height:320px;overflow:auto;color:var(--text2)}
+#planList>strong{padding:7px 0}
+.top .status{max-width:100%;overflow-wrap:anywhere}
+@media(max-width:520px){.top .status{width:100%}.top .actions button{flex:1}.top .actions{gap:6px}}
 </style>
 </head>
 <body>
@@ -103,10 +114,11 @@ dialog .buttons{justify-content:flex-end;margin-top:20px}
       <button id="openSettings" disabled>插件设置</button>
     </div>
   </header>
+  <p id="taskState" role="status" hidden></p>
   <div class="layout">
     <section class="card">
       <div class="between heading"><div class="row"><span class="icon"><svg><use href="#monitor"/></svg></span><h2>游戏画面</h2></div>
-        <div class="actions"><button id="login"><svg><use href="#scan"/></svg>登录码</button><button class="soft" data-action="启动"><svg><use href="#play"/></svg>启动游戏</button></div>
+        <div class="actions"><button id="login"><svg><use href="#scan"/></svg>登录码</button><button class="soft" data-action="启动"><svg><use href="#play"/></svg>仅启动游戏</button></div>
       </div>
       <div class="screen">
         <div class="empty" id="empty"><svg><use href="#monitor"/></svg><span id="noScreen">正在获取云游戏画面…</span></div>
@@ -136,9 +148,9 @@ dialog .buttons{justify-content:flex-end;margin-top:20px}
         </div>
         <p class="caption">在游戏主界面执行，每次消耗 10 点开拓力，不补充体力。</p>
         <div class="line"></div>
-        <div class="between"><h2>已保存的配置</h2><div class="row"><button class="flat" id="editSelected">编辑配置</button><button class="flat" id="getConfigs" aria-label="刷新配置列表"><svg><use href="#refresh"/></svg></button></div></div>
-        <div class="row" style="margin:10px 0"><select class="flex" id="names" aria-label="选择配置"></select><button data-action="运行" id="run" disabled>运行配置</button></div>
-        <p class="caption">按助手中保存的原始设置执行。</p>
+        <div class="between"><div class="row"><h2>任务列表</h2><span id="planCount"></span></div><div class="row"><button class="flat" id="editSelected">编辑配置</button><button class="flat" id="getConfigs" aria-label="刷新配置列表"><svg><use href="#refresh"/></svg></button></div></div>
+        <div class="row" style="margin:10px 0"><select class="flex" id="names" aria-label="选择配置"></select><button class="primary" id="run" disabled>运行整套配置</button></div>
+        <div id="planList" aria-live="polite"></div>
         <div class="line"></div>
         <div class="between"><span class="caption">停止任务后游戏仍可能在线</span><button class="danger" data-action="停止"><svg><use href="#stop"/></svg>停止任务</button></div>
       </section>
@@ -238,31 +250,179 @@ async function capture() {
   } catch(e) { resetScreen(e.message); }
   finally { $('snap').disabled=false; capturing=false; }
 }
-async function statusCheck() {
-  $('status').removeAttribute('title');
+let activeTask=false, submitting=false, polling=false, pollTimer, awaitingStart=0, listEpoch=0, listLoading=false, plans=[];
+function isOccupied(){ return activeTask||submitting||sending||Date.now()<awaitingStart; }
+function syncRunButtons(){
+  const blocked=isOccupied();
+  all('[data-action]:not([data-action="停止"])').forEach(btn=>btn.disabled=blocked);
+  $('run').disabled=blocked||listLoading||!plans.length||plans.some(p=>!p.tasks.length);
+  all('[data-delete-task]').forEach(btn=>btn.disabled=blocked||listLoading);
+  document.dispatchEvent(new Event('starrail-state'));
+}
+function displayState(message,note=''){
+  $('taskState').textContent=note;
+  $('taskState').hidden=!note;
+  const inside=$('editorState');
+  if(inside)inside.textContent=[message,note].filter(Boolean).join('。');
+  syncRunButtons();
+}
+function pollLater(delay){
+  clearTimeout(pollTimer);
+  if(!document.hidden)pollTimer=setTimeout(statusCheck,delay);
+}
+function submitted(){
+  awaitingStart=Date.now()+1800;
+  syncRunButtons();
+  pollLater(450);
+}
+async function statusCheck(){
+  if(polling)return;
+  polling=true;
+  const wasActive=activeTask;
   try {
-    const {message}=await action('状态');
-    $('status').className=message.includes('失败')?'status bad':'status ok';
-    $('status').textContent=message.split('。')[0];
+    const state=await request('editor',{op:'status',kind:'profile'});
+    if(state.status==='running')awaitingStart=0;
+    if(state.status!=='running' && Date.now()<awaitingStart)return;
+    activeTask=state.status==='running';
+    $('status').className=state.status==='failed'?'status bad':'status ok';
+    $('status').removeAttribute('title');
+    $('status').textContent=state.message;
+    const note=activeTask?(state.note||'')+'当前任务结束后才能再次运行，不会自动排队。':state.note;
+    displayState(state.message,note);
+    if(wasActive&&!activeTask){
+      logs();
+      if(!document.querySelector('dialog[open]') && !$('control').checked)capture();
+    }
   } catch(e) {
     $('status').className='status bad';
     $('status').textContent='连接异常';
     $('status').title=e.message;
-    notify(e.message,true);
+    displayState('状态暂不可用',e.message);
+  } finally {
+    polling=false;
+    pollLater(Date.now()<awaitingStart?600:activeTask?4000:15000);
   }
 }
-async function configs() {
-  const select=$('names'), previous=select.value;
-  $('run').disabled=true;
-  try {
-    const {message}=await action('配置列表');
-    const entries=message.split('\n').slice(1).map(row=>row.match(/^(\d+)\. (.+)$/)).filter(Boolean);
-    select.replaceChildren(...entries.map(m=>new Option(m[2],m[1])));
-    if(entries.length>1) select.add(new Option('全部配置','all'));
-    if([...select.options].some(opt=>opt.value===previous)) select.value=previous;
-    $('run').disabled=!select.options.length;
-  } catch(e) { select.replaceChildren(new Option('配置不可用','')); notify(e.message,true); }
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)clearTimeout(pollTimer);
+  else statusCheck();
+});
+
+function planText(plan){
+  return plan.tasks.map(t=>t.label).join(' → ')||'未启用任务';
 }
+function paintPlans(){
+  const list=$('planList');
+  list.replaceChildren();
+  let count=0;
+  for(const plan of plans){
+    if(plans.length>1)list.append(Object.assign(document.createElement('strong'),{textContent:plan.name}));
+    plan.tasks.forEach((task,i)=>{
+      count++;
+      const row=document.createElement('div');
+      row.className='plan-row';
+      const number=document.createElement('span');
+      number.textContent=String(i+1).padStart(2,'0');
+      const text=document.createElement('div');
+      const title=document.createElement('b');
+      title.textContent=task.label;
+      const detail=document.createElement('p');
+      detail.className='caption';
+      detail.textContent=task.detail;
+      text.append(title,detail);
+      const btn=document.createElement('button');
+      btn.textContent='删除';
+      btn.className='flat';
+      btn.dataset.deleteTask=task.key;
+      btn.setAttribute('aria-label','删除「'+plan.name+'」的'+task.label+'任务');
+      btn.onclick=()=>removeTask(plan,task);
+      row.append(number,text,btn);
+      list.append(row);
+    });
+    for(const note of plan.notes){
+      const item=document.createElement('p');
+      item.className='plan-note';
+      item.textContent=note;
+      list.append(item);
+    }
+  }
+  $('planCount').textContent=count+' 项';
+  syncRunButtons();
+}
+async function refreshPlans(){
+  const epoch=++listEpoch;
+  const select=$('names');
+  const selected=select.value==='*'?[...select.options].map(o=>o.value).filter(v=>v!=='*'):[select.value];
+  listLoading=true;
+  plans=[];
+  $('planCount').textContent='';
+  $('planList').textContent='正在读取任务…';
+  syncRunButtons();
+  try {
+    const next=[];
+    for(const name of selected){
+      if(!name||epoch!==listEpoch)return;
+      next.push(await request('editor',{op:'plan',kind:'profile',name}));
+    }
+    if(epoch===listEpoch){plans=next;paintPlans()}
+  }catch(e){
+    if(epoch===listEpoch)$('planList').textContent=e.message;
+  }finally{
+    if(epoch===listEpoch){listLoading=false;syncRunButtons()}
+  }
+}
+async function configs(preferred){
+  const select=$('names'),previous=typeof preferred==='string'?preferred:select.value;
+  const epoch=++listEpoch;
+  listLoading=true;
+  select.disabled=true;
+  syncRunButtons();
+  try{
+    const {names}=await request('editor',{op:'names',kind:'profile'});
+    if(epoch!==listEpoch)return;
+    select.replaceChildren(...names.map(name=>new Option(name,name)));
+    if(names.length>1)select.add(new Option('全部配置','*'));
+    if([...select.options].some(opt=>opt.value===previous))select.value=previous;
+    if(!names.length)throw Error('请先新建配置。');
+    select.disabled=false;
+    await refreshPlans();
+  }catch(e){
+    if(epoch!==listEpoch)return;
+    plans=[];
+    listLoading=false;
+    select.replaceChildren(new Option('配置不可用',''));
+    $('planList').textContent=e.message;
+    $('planCount').textContent='';
+    syncRunButtons();
+  }
+}
+$('names').onchange=refreshPlans;
+async function removeTask(plan,task){
+  if(isOccupied()||listLoading)return;
+  const remaining=plan.tasks.filter(t=>t.key!==task.key).map(t=>t.label).join(' → ');
+  if(!await confirmAction('删除「'+task.label+'」','只从配置「'+plan.name+'」的执行列表移除，详细设置会保留。可在自动化配置中重新启用。\n删除后：'+(remaining||'没有启用的任务')))return;
+  listLoading=true;syncRunButtons();
+  try{
+    const result=await request('editor',{op:'remove',kind:'profile',name:plan.name,key:task.key,revision:plan.revision,confirm:true});
+    notify(result.message);
+  }catch(e){notify(e.message,true)}
+  finally{await refreshPlans();logs()}
+}
+$('run').onclick=async()=>{
+  if(isOccupied()||listLoading||!plans.length)return;
+  const chosen=plans;
+  const order=chosen.map(p=>'「'+p.name+'」\n'+planText(p)+'\n'+[...p.notes,...p.warnings].join('\n')).join('\n');
+  if(!await confirmAction('运行整套配置',order.trim()))return;
+  if(isOccupied()||chosen!==plans){notify('任务或配置已变化，请刷新后重试。',true);return}
+  submitting=true;syncRunButtons();
+  try{
+    const result=await request('editor',{op:'run',kind:'profile',name:chosen[0].name,confirm:true,
+        revision:chosen[0].revision,...(chosen.length>1?{allProfiles:chosen.map(p=>({name:p.name,revision:p.revision}))}:{})});
+    notify(result.message);submitted();
+  }catch(e){
+    notify(e.message,true);statusCheck();await refreshPlans();
+  }finally{submitting=false;syncRunButtons();logs()}
+};
 async function logs() {
   const mode=logMode;
   try {
@@ -280,7 +440,7 @@ function apply(data) {
   clearInterval(timer);
   if(settings.refresh) timer=setInterval(()=>{
     if(!document.hidden && !sending && !capturing && !$('control').checked && !document.querySelector('dialog[open]')) {
-      capture(); statusCheck();
+      capture();
     }
   },settings.refresh*1000);
 }
@@ -319,13 +479,14 @@ function confirmAction(name,detail) {
 async function operate(command,arg='') {
   if(sending) return;
   sending=true;
+  syncRunButtons();
   try {
     const {message}=await action(command,arg);
     notify(message);
     if(command==='按键'||command==='点击') setTimeout(capture,550);
-    else { setTimeout(statusCheck,650); logs(); }
-  } catch(e) { notify(e.message,true); }
-  finally { sending=false; }
+    else { if(command!=='停止')submitted();else pollLater(450); logs(); }
+  } catch(e) { notify(e.message,true); statusCheck(); }
+  finally { sending=false;syncRunButtons(); }
 }
 all('[data-action]').forEach(button=>button.onclick=async()=>{
   if(sending) return;
@@ -336,10 +497,11 @@ all('[data-action]').forEach(button=>button.onclick=async()=>{
     '刷一次':'消耗 10 点开拓力，挑战一次'+target+'副本。',
     '清日常':'先用当前开拓力刷取'+target+'，再领取奖励。不会补充体力。',
     '领取奖励':'领取漫游签证、派遣、邮件、无名勋礼和巡星之礼奖励。',
-    '运行':'将按「'+$('names').selectedOptions[0]?.textContent+'」保存的设置执行，可能包含补充体力等操作。'
+    '启动':'只启动 Default 的云游戏，不会执行开拓力和领奖。需要连续执行时，请使用任务列表中的「运行整套配置」。'
   };
   if(warnings[command] && !await confirmAction(command,warnings[command])) return;
-  const arg=command==='运行'?$('names').value:['自动清体力','刷一次','清日常'].includes(command)?target:'';
+  if(command!=='停止'&&isOccupied()){notify('已有任务在运行，本次请求未排队。',true);return}
+  const arg=['自动清体力','刷一次','清日常'].includes(command)?target:'';
   await operate(command,arg);
 });
 function coords(e) {
@@ -387,7 +549,7 @@ $('reload').onclick=update;
 $('snap').onclick=capture;
 $('getConfigs').onclick=configs;
 $('getLog').onclick=logs;
-window.addEventListener('pagehide',()=>{clearInterval(timer);clearImage($('game'));clearImage($('qr'));});
+window.addEventListener('pagehide',()=>{clearTimeout(pollTimer);clearInterval(timer);clearImage($('game'));clearImage($('qr'));});
 request('settings').then(apply).catch(e=>notify(e.message,true));
 update();
 </script>

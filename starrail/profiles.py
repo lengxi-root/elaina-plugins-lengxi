@@ -10,18 +10,12 @@ from urllib.parse import quote
 
 import aiohttp
 
-from .sra_client import _CONFIG, SRAError, _request, _token
+from .sra_client import _CONFIG, BUSY, SRAError, _request, _token, enabled_tasks, task_status, task_summary
+from .sra_client import TASKS as _TASKS
 
 _DATA = json.loads(Path(__file__).with_name('catalog.json').read_text(encoding='utf-8'))
 CATALOG = _DATA['catalog']
 _STRATEGIES = list(_DATA['strategies'])
-_TASKS = {
-    'startGame': ('启动游戏', 'StartGameTask'),
-    'trailblazePower': ('开拓力', 'TrailblazePowerTask'),
-    'receiveRewards': ('领取奖励', 'ReceiveRewardsTask'),
-    'cosmicStrife': ('旷宇纷争', 'CosmicStrifeTask'),
-    'missionAccomplished': ('完成后操作', 'MissionAccomplishTask'),
-}
 _EXTENSIONS = {'AccountSwitch', 'AutoPlayer', 'AutoPlot', 'CurrencyWarsPlus', 'WarpForecast'}
 
 
@@ -389,11 +383,73 @@ def _response(groups, data):
     return dict(groups=groups, values=visible, revision=_revision(visible), warnings=_warnings(data))
 
 
+def _plan(name, data):
+    """列出 SRA 将按顺序执行的已启用模块，不推断当前正在运行的任务。"""
+    keys = enabled_tasks(data)
+    power = data['trailblazePower']
+    jobs = power['tasklist']
+    rows = []
+    notes = []
+    for key in keys:
+        values = data[key]
+        if key == 'startGame':
+            detail = '扫码登录' if values.get('loginMethod') == 1 else '使用助手保存的账号'
+        elif key == 'trailblazePower':
+            parts = []
+            if power['activity.enabled']:
+                parts.append('多倍活动')
+            if power['useBuildTarget']:
+                parts.append('培养目标')
+            for job in jobs[:3]:
+                kind = CATALOG.get(job.get('id'), {})
+                level = next((v['name'] for v in kind.get('levels', []) if v['id'] == job.get('level')), '')
+                parts.append((kind.get('name', '未知副本') + ' ' + level).strip())
+            if len(jobs) > 3:
+                parts.append(f'共 {len(jobs)} 个副本')
+            detail = '、'.join(parts) or '未设副本、培养目标或多倍活动'
+        elif key == 'cosmicStrife':
+            detail = (
+                '、'.join(title for flag, title in [('divergentUniverse.enabled', '差分宇宙'), ('currencyWars.enabled', '货币战争')] if values.get(flag))
+                or '未选玩法'
+            )
+        else:
+            detail = (
+                '、'.join(f['label'] for g in _PROFILE if g['section'] == key for f in g['fields'] if f['key'] != 'enabled' and values.get(f['key']) is True)
+                or '未选子项'
+            )
+        rows.append(dict(key=key, label=_TASKS[key][0], detail=detail))
+    if not rows:
+        notes.append('暂未启用任务，请在自动化配置中打开所需开关。')
+    elif keys == ['startGame']:
+        notes.append('当前配置只启动游戏，不会自动清体力或领奖。')
+    if jobs and 'trailblazePower' not in keys:
+        notes.append(f'保留了 {len(jobs)} 项副本，但开拓力总开关已关闭。')
+    return dict(name=name, tasks=rows, notes=notes, revision=_revision(_clean(_PROFILE, data)), warnings=_warnings(data))
+
+
+async def _remove(client, path, name, key, data):
+    _require(isinstance(key, str) and key in enabled_tasks(data), '该任务不存在或已经移除。请刷新任务列表。')
+    # SRA 的五项任务由 enabled 控制，关闭目标项可保留其参数和整个副本队列。
+    data[key]['enabled'] = False
+    await _request(client, path, data, method='PUT')
+    _, _, saved = await _load(client, 'profile', name)
+    _require(_clean(_PROFILE, saved) == _clean(_PROFILE, data), '保存结果与预期不符，请刷新配置核对。')
+    return dict(_plan(name, saved), message=f'已从「{name}」移除「{_TASKS[key][0]}」，详细设置已保留。')
+
+
 async def _editor(client, body):
     op = body.get('op')
     kind = body.get('kind')
     name = body.get('name', '')
     _require(isinstance(name, str) and isinstance(kind, str))
+    if op == 'names':
+        return dict(names=await _names(client))
+    if op == 'status':
+        return await task_status(client)
+    if op == 'plan':
+        _require(kind == 'profile')
+        _, _, data = await _load(client, kind, name)
+        return _plan(name, data)
     if op == 'index':
         return dict(names=await _names(client), catalog=CATALOG, tasks={key: v[0] for key, v in _TASKS.items()}, extensions=await _extensions(client))
     if op == 'load':
@@ -405,7 +461,7 @@ async def _editor(client, body):
         await _request(client, f'/extensions/{name}/stop', {})
         return dict(message='已请求停止扩展。')
     status = await _request(client, '/task/status')
-    _require(status.get('status') in ('idle', 'completed', 'stopped', 'failed'), '请在任务停止后更改配置或启动新任务。')
+    _require(status.get('status') in ('idle', 'completed', 'stopped', 'failed'), BUSY if op == 'run' else '正在执行任务，请在当前任务结束后再修改。')
     if op == 'create':
         _require(kind == 'profile' and _valid_name(name) and not name.isdecimal() and name.lower() != 'all', '请使用不含路径符号的非纯数字配置名。')
         _require(name not in await _names(client), '配置名已存在。')
@@ -422,6 +478,9 @@ async def _editor(client, body):
     path, groups, data = await _load(client, kind, name)
     current = _response(groups, data)
     _require(body.get('revision') == current['revision'], '配置已被修改，请重新载入后再继续。')
+    if op == 'remove':
+        _require(kind == 'profile')
+        return await _remove(client, path, name, body.get('key'), data)
     if op == 'delete':
         _require(kind == 'profile' and name.lower() != 'default' and body.get('typed') == name, '不能删除默认配置，请完整输入需删除的配置名。')
         await _request(client, path, method='DELETE')
@@ -440,6 +499,22 @@ async def _editor(client, body):
     _require(isinstance(body.get('single', ''), str), '请指定单项任务或运行整套配置。')
     settings = await _request(client, '/settings')
     _require(settings['general'].get('cloudGame.enabled') is True, '未开启云游戏模式。')
+    if 'allProfiles' in body:
+        batch = body['allProfiles']
+        _require(kind == 'profile' and not body.get('single') and isinstance(batch, list) and len(batch) > 1)
+        names = await _request(client, '/configs')
+        _require(
+            isinstance(names, list) and len(names) == len(batch) and names[0] == name and all(_valid_name(n) for n in names) and len(set(names)) == len(names),
+            '配置列表已变化或存在临时配置，请刷新后重试。',
+        )
+        for n, item in zip(names, batch, strict=True):
+            _require(isinstance(item, dict) and item.get('name') == n, '配置顺序已变化，请刷新后重试。')
+            profile = data if n == name else (await _load(client, 'profile', n))[2]
+            _require(_revision(_clean(_PROFILE, profile)) == item.get('revision'), '配置已被修改，请刷新后重试。')
+            _require(enabled_tasks(profile), f'配置「{n}」没有启用任何任务，请单独运行其他配置。')
+        _require(await _request(client, '/configs') == names, '配置列表已变化，请刷新后重试。')
+        await _request(client, '/task/run', {})
+        return dict(message=f'已提交全部 {len(batch)} 套配置。')
     if kind == 'extension':
         info = (await _extensions(client)).get(name)
         _require(info and info['executable'], '此扩展随游戏启动生效。')
@@ -449,9 +524,12 @@ async def _editor(client, body):
     elif section := body.get('single'):
         _require(isinstance(section, str) and section in _TASKS)
         await _request(client, '/task/single', {'taskName': _TASKS[section][1], 'configName': name})
+        return dict(message=f'已提交单项「{_TASKS[section][0]}」，不会继续执行其他任务。')
     else:
+        summary = task_summary(enabled_tasks(data))
         await _request(client, '/task/run', {'configName': name})
-    return dict(message='已提交，请查看运行状态。')
+        return dict(message='已提交整套配置。' + summary)
+    return dict(message='已提交扩展，请查看运行状态。')
 
 
 async def editor(body):

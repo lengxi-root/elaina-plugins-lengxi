@@ -88,11 +88,24 @@ def setup_panel(context, run, activity, game_lock):
         body = await _body(request, 131072)
         if not body:
             return _error('配置请求无效或过大。')
+        op = body.get('op')
+        log_name = None
+        if op == 'remove':
+            log_name = '删除任务'
+        elif op == 'run':
+            log_name = '单项运行' if body.get('single') else '运行'
+        started = time.monotonic()
+        outcome = 'fail'
         try:
-            async with game_lock:
+            if op in ('status', 'plan', 'index', 'load', 'names'):
                 result = await editor(body)
+            else:
+                async with game_lock:
+                    result = await editor(body)
+            outcome = 'ok'
             return web.json_response({'success': True, **result}, headers=_HEADERS)
         except SRAError as exc:
+            outcome = 'warn'
             return _error(str(exc), 409)
         except TimeoutError:
             return _error('助手超时，操作可能已经执行。请先重新载入。', 504)
@@ -100,6 +113,10 @@ def setup_panel(context, run, activity, game_lock):
             return _error('无法解析配置，请检查参数和助手版本。')
         except (OSError, aiohttp.ClientError):
             return _error('无法连接助手。', 502)
+
+        finally:
+            if log_name:
+                await asyncio.to_thread(activity.log, 'sra_api', log_name, outcome, time.monotonic() - started)
 
     @register_route('GET', _BASE + '/settings')
     async def get_settings(request):

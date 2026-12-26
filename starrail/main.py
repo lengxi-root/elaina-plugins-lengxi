@@ -13,11 +13,12 @@ from .activity_logger import ActivityLogger
 from .automation import TARGETS_TEXT
 from .menu import menu_image, menu_text
 from .panel import setup_panel
+from .qq_tasks import TASK_COMMANDS, qq_scope, task_command
 from .sra_client import SRAError, execute, log_count
 
 __plugin_meta__ = {
     'name': '星铁自动化',
-    'version': '1.1.0',
+    'version': '1.2.0',
     'description': '主人群聊、私聊控制云星铁。发送「星铁自动化菜单」查看全部指令。',
     'author': 'MiaoR1Zibing / ElainaBot_v2 移植',
     'license': 'AGPL-3.0-only',
@@ -35,7 +36,7 @@ _ALIASES = {
     'logs': '任务日志',
     'activity': '活动记录',
 }
-_WITH_ARG = ('点击', '按键', '自动清体力', '刷一次', '清日常', '运行', '任务日志', '活动记录')
+_WITH_ARG = ('点击', '按键', '自动清体力', '刷一次', '清日常', '运行', '任务日志', '活动记录', *TASK_COMMANDS)
 
 
 async def _reply_image(event, data):
@@ -48,7 +49,7 @@ async def _reply_image(event, data):
     return bool(result)
 
 
-async def _run(command, arg, group):
+async def _run(command, arg, group, scope=None):
     if arg and command not in _WITH_ARG:
         raise SRAError('该指令无需参数。发送「星铁自动化菜单」查看用法。')
     if group and not _settings['group_control']:
@@ -69,6 +70,8 @@ async def _run(command, arg, group):
     if _lock.locked():
         raise SRAError('上一个请求尚未完成，请稍后再试。')
     async with _lock:
+        if command in TASK_COMMANDS:
+            return await task_command(command, arg, scope)
         return await execute(command, arg, group=group)
 
 
@@ -76,7 +79,7 @@ _settings = setup_panel(ctx, _run, _activity, _lock)
 
 
 @handler(
-    r'^/?(?:星铁[ \t]*(自动化菜单|帮助|状态|启动|登录码|截图|点击|按键|停止|自动清体力|刷一次|领取奖励|清日常|副本列表|配置列表|运行|任务日志|活动记录)'
+    r'^/?(?:星铁[ \t]*(自动化菜单|帮助|状态|启动|登录码|截图|点击|按键|停止|自动清体力|刷一次|领取奖励|清日常|副本列表|配置列表|任务列表|删除任务|确认删除|运行|任务日志|活动记录)'
     r'|sra[ \t]+(help|status|run|stop|configs|logs|activity))(?:[ \t]+([^\r\n]{1,80}))?$',
     name='星铁自动化',
     desc='发送「星铁自动化菜单」查看指令，仅主人可用',
@@ -92,7 +95,8 @@ async def starrail(event, match):
     outcome = 'fail'
     try:
         try:
-            result = await _run(command, arg.strip(), event.is_group)
+            scope = qq_scope(event) if command in TASK_COMMANDS else None
+            result = await _run(command, arg.strip(), event.is_group, scope=scope)
             outcome = 'ok'
         except SRAError as exc:
             result = str(exc)

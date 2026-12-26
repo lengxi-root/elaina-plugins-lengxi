@@ -3,6 +3,9 @@
 #editor[open]{display:flex;flex-direction:column}
 #editor .toolbar,#editor .bottom{background:#fff;padding:15px 19px;gap:10px;display:flex;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border)}
 #editor .toolbar>.row:first-child{margin-right:auto}#editor .toolbar h2{white-space:nowrap}#editor .toolbar .iconclose{margin-left:4px}
+#editor .run-preview{padding:8px 19px;background:#fff;border-bottom:1px solid var(--border);font-size:13px;line-height:1.6;overflow:auto;max-height:17dvh;overflow-wrap:anywhere}
+#planPreview{color:var(--accent);font-weight:600}#editorState{color:var(--text2)}
+@media(max-width:660px){#editor .run-preview{font-size:12px;padding:6px 12px}}
 #editor .bottom{border-top:1px solid var(--border);border-bottom:none}
 #editor .toolbar select{max-width:min(33vw,250px)}
 #editor .editor-content{display:grid;grid-template-columns:182px minmax(0,1fr);min-height:0;flex:1}
@@ -62,6 +65,10 @@
     </div>
     <button id="closeEditor" class="flat iconclose" aria-label="关闭配置">×</button>
   </div>
+  <div class="run-preview">
+    <div id="planPreview"></div>
+    <div id="editorState" role="status" aria-live="polite"></div>
+  </div>
   <div class="editor-content">
     <nav id="categories" aria-label="配置类别"></nav>
     <div id="fields" class="editor-fields"></div>
@@ -70,8 +77,8 @@
     <span id="editState" class="hint" role="status" aria-live="polite"></span>
     <button id="reloadProfile">重载</button>
     <button id="stopExtension" class="danger">停止扩展</button>
-    <button id="runSection">运行此项</button>
-    <button id="runProfile" class="soft">运行配置</button>
+    <button id="runSection">仅运行当前项</button>
+    <button id="runProfile" class="soft">运行整套配置</button>
     <button id="saveProfile" class="primary">保存修改</button>
   </div>
 </dialog>
@@ -116,18 +123,28 @@ function diff(){
   return changes;
 }
 function dirty(){return !!Object.keys(diff()).length}
+function enabledLabels(){
+  return Object.keys(index.tasks).filter(key=>draft?.[key]?.enabled).map(key=>index.tasks[key]);
+}
+document.addEventListener('starrail-state',()=>{if(dlg.open)updateButtons()});
 function updateButtons(){
   const mode=index && current?kind(current):'';
   const ext=mode==='extension' && index.extensions[current].executable;
   const changed=dirty();
-  $('saveProfile').disabled=!ref||!changed||busy;
+  const locked=busy||isOccupied();
+  const order=mode==='profile'&&draft?enabledLabels():[];
+  $('planPreview').hidden=mode!=='profile'||!draft;
+  $('planPreview').textContent=(changed?'保存后顺序：':'整套顺序：')+(order.join(' → ')||'未启用任务');
+  $('saveProfile').disabled=!ref||!changed||locked;
   $('runSection').hidden=mode!=='profile';
   $('runProfile').hidden=mode!=='profile'&&!ext;
-  $('runProfile').textContent=ext?'启动扩展':'运行配置';
-  $('runSection').disabled=$('runProfile').disabled=busy||!ref||changed||!picker.value;
+  if(mode==='profile')$('runSection').textContent='仅运行「'+index.tasks[current]+'」';
+  $('runProfile').textContent=ext?'启动扩展':'运行整套配置';
+  $('runSection').disabled=locked||!ref||changed||!picker.value;
+  $('runProfile').disabled=$('runSection').disabled||(!ext&&!order.length);
   $('stopExtension').hidden=!ext;
-  $('removeProfile').disabled=busy||!picker.value||picker.value.toLowerCase()==='default'||mode!=='profile';
-  $('newProfile').disabled=busy||!index;
+  $('removeProfile').disabled=locked||!picker.value||picker.value.toLowerCase()==='default'||mode!=='profile';
+  $('newProfile').disabled=locked||!index;
   $('reloadProfile').disabled=busy;
   picker.disabled=busy||!index;
   if(index) for(const btn of nav.querySelectorAll('button')){
@@ -286,10 +303,11 @@ function open(){
   fields.replaceChildren();
   nav.replaceChildren();
   dlg.showModal();
+  statusCheck();
   job(()=>init($('names').selectedOptions[0]?.textContent));
 }
 function close(){
-  if(!busy) job(async()=>{if(await discard()){dlg.close();configs();}});
+  if(!busy) job(async()=>{if(await discard()){dlg.close();configs(picker.value);}});
 }
 dlg.oncancel=e=>{e.preventDefault();close()};
 $('closeEditor').onclick=close;
@@ -365,16 +383,20 @@ $('saveProfile').onclick=()=>job(async()=>{
   assign(await api('save',{changes,revision:ref.revision,confirm:true}));
 });
 async function run(single){
-  if(dirty())return;
+  if(dirty()||isOccupied())return;
   const extension=kind(current)==='extension';
-  const label=extension?index.extensions[current].label:single?index.tasks[current]:'全部启用项';
-  const info=['游戏配置「'+picker.value+'」 · '+label,...warnings(single?current:'')];
-  if(single)info.push('将单独运行此项，即使总开关当前关闭。');
+  const label=extension?index.extensions[current].label:single?'仅运行「'+index.tasks[current]+'」':'运行整套配置';
+  const info=['游戏配置「'+picker.value+'」',...warnings(single?current:'')];
+  if(single)info.push('即使总开关关闭也会运行此项，完成后不会继续执行其他任务。');
+  else if(!extension)info.splice(1,0,enabledLabels().join(' → '));
   if(extension)info.push('将使用此扩展已保存的设置操作当前游戏。');
-  if(!await confirmAction('运行',info.join('\n')))return;
-  const result=await api('run',{confirm:true,single:single?current:'',profile:picker.value,revision:ref.revision});
-  hint(result.message,'ok');
-  setTimeout(statusCheck,500);
+  if(!await confirmAction(label,info.join('\n')))return;
+  if(isOccupied())throw Error('已有任务在运行，本次请求未排队。');
+  try{
+    const result=await api('run',{confirm:true,single:single?current:'',profile:picker.value,revision:ref.revision});
+    hint(result.message,'ok');
+    submitted();
+  }catch(e){statusCheck();throw e}
 }
 $('runSection').onclick=()=>job(()=>run(true));
 $('runProfile').onclick=()=>job(()=>run(false));
