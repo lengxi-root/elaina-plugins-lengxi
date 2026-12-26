@@ -110,11 +110,21 @@ function hint(text,type=''){
   $('editState').textContent=text;
   $('editState').className='hint '+type;
 }
+const cosmicModes={'divergentUniverse.enabled':'差分宇宙','currencyWars.enabled':'货币战争'};
+function modeLabels(){
+  return Object.keys(cosmicModes).filter(key=>draft?.cosmicStrife?.[key]).map(key=>cosmicModes[key]);
+}
+function taskLabel(key){
+  return key==='cosmicStrife'?(modeLabels().join(' + ')||index.tasks[key]):index.tasks[key];
+}
 function diff(){
   const changes={};
   if(!ref||!draft) return changes;
   for(const [section, obj] of Object.entries(draft)){
+    // 未选玩法沿用已保存的详细设置，避免隐藏的空数字输入影响其他玩法。
+    const hidden=new Set(ref.groups.filter(g=>g.section===section&&g.when&&!obj[g.when]).flatMap(g=>g.fields.map(f=>f.key)));
     for(const [k,v] of Object.entries(obj)){
+      if(hidden.has(k)||(section==='cosmicStrife'&&k==='enabled'))continue;
       if(JSON.stringify(v)!==JSON.stringify(ref.values[section][k])){
         (changes[section]??={})[k]=v;
       }
@@ -124,7 +134,7 @@ function diff(){
 }
 function dirty(){return !!Object.keys(diff()).length}
 function enabledLabels(){
-  return Object.keys(index.tasks).filter(key=>draft?.[key]?.enabled).map(key=>index.tasks[key]);
+  return Object.keys(index.tasks).filter(key=>draft?.[key]?.enabled).map(taskLabel);
 }
 document.addEventListener('starrail-state',()=>{if(dlg.open)updateButtons()});
 function updateButtons(){
@@ -138,10 +148,12 @@ function updateButtons(){
   $('saveProfile').disabled=!ref||!changed||locked;
   $('runSection').hidden=mode!=='profile';
   $('runProfile').hidden=mode!=='profile'&&!ext;
-  if(mode==='profile')$('runSection').textContent='仅运行「'+index.tasks[current]+'」';
+  const noModes=current==='cosmicStrife'&&!modeLabels().length;
+  if(mode==='profile')$('runSection').textContent=noModes?'请先选择玩法':'仅运行「'+taskLabel(current)+'」';
   $('runProfile').textContent=ext?'启动扩展':'运行整套配置';
-  $('runSection').disabled=locked||!ref||changed||!picker.value;
-  $('runProfile').disabled=$('runSection').disabled||(!ext&&!order.length);
+  const cannotRun=locked||!ref||changed||!picker.value;
+  $('runSection').disabled=cannotRun||noModes;
+  $('runProfile').disabled=cannotRun||(!ext&&!order.length);
   $('stopExtension').hidden=!ext;
   $('removeProfile').disabled=locked||!picker.value||picker.value.toLowerCase()==='default'||mode!=='profile';
   $('newProfile').disabled=locked||!index;
@@ -262,11 +274,23 @@ function inputFor(sec,f){
     }else input.maxLength=320;
     input.value=value;
   }
+  if(sec==='cosmicStrife'){
+    if(f.key==='currencyWars.username'){
+      input.required=true;
+      input.placeholder='游戏内的开拓者名称';
+    }
+    if(f.key==='currencyWars.runtimes'||f.key==='divergentUniverse.runtimes')input.min=1;
+  }
   input.dataset.field=f.key;
   input.setAttribute('aria-label',f.label);
   input.oninput=()=>{
     draft[sec][f.key]=f.type==='select'?f.choices[Number(input.value)][0]:
       f.type==='boolean'?input.checked:input.type==='number'?input.valueAsNumber:input.value;
+    if(sec==='cosmicStrife'&&Object.hasOwn(cosmicModes,f.key)){
+      draft[sec].enabled=modeLabels().length>0;
+      render();
+      fields.querySelector('[data-field="'+f.key+'"]')?.focus({preventScroll:true});
+    }
     changed();
   };
   label.append(input);
@@ -282,16 +306,22 @@ function render(){
   }else if(current==='missionAccomplished'){
     fields.append(el('div','warn','系统级动作可能关闭服务或中断远程连接。Linux 容器不一定支持桌面版退出、睡眠、注销和关机。'));
   }else if(current==='startGame'){
-    fields.append(el('div','warn','保存只修改所选配置。运行配置会依次执行启用的任务。运行此项仅执行当前类别，不受该类别总开关限制。'));
+    fields.append(el('div','warn','保存只修改所选配置。运行整套配置会依次执行启用的任务。「仅运行」只启动游戏，不会继续执行其他任务。'));
   }
   for(const group of ref.groups){
     if(mode==='profile'&&group.section!==current)continue;
+    if(group.when&&!draft[group.section][group.when])continue;
     const card=el('section','card');
     const content=el('div','option-grid');
     for(const f of group.fields){
-      if(Object.hasOwn(draft[group.section],f.key)) content.append(inputFor(group.section,f));
+      if(f.type!=='derived'&&Object.hasOwn(draft[group.section],f.key)) content.append(inputFor(group.section,f));
     }
     card.append(el('h3','',group.label),content);
+    if(current==='cosmicStrife'&&!group.when){
+      const text=modeLabels().length===2?'将先执行差分宇宙，再执行货币战争。':
+        modeLabels().length?'本项仅执行'+modeLabels()[0]+'。':'可单独开启任一玩法，关闭后保留设置。';
+      content.append(el('div','form-row wide caption',text));
+    }
     fields.append(card);
   }
   fields.scrollTop=0;
@@ -372,10 +402,25 @@ function warnings(section=''){
 }
 $('saveProfile').onclick=()=>job(async()=>{
   if(!dirty())return;
+  const cw=draft.cosmicStrife;
+  if(cw?.enabled){
+    const invalid=[
+      ['currencyWars.enabled','currencyWars.username',!cw['currencyWars.username']?.trim(),'请填写货币战争的开拓者名称。'],
+      ['currencyWars.enabled','currencyWars.runtimes',!(cw['currencyWars.runtimes']>0),'货币战争次数至少为 1。'],
+      ['divergentUniverse.enabled','divergentUniverse.runtimes',!(cw['divergentUniverse.runtimes']>0),'差分宇宙次数至少为 1。']
+    ].find(([flag,,bad])=>cw[flag]&&bad);
+    if(invalid){
+      if(current!=='cosmicStrife'){current='cosmicStrife';render()}
+      hint(invalid[3],'error');
+      requestAnimationFrame(()=>fields.querySelector('[data-field="'+invalid[1]+'"]')?.focus());
+      return;
+    }
+  }
   const bad=fields.querySelector(':invalid');
   if(bad){hint('请检查输入范围。','error');return}
   const changes=diff();
   const details=warnings();
+  if(changes.cosmicStrife)details.unshift(modeLabels().length?'旷宇纷争将执行 '+modeLabels().join(' → '):'已取消选择全部玩法，整套配置会跳过旷宇纷争。');
   if(kind(current)==='general') details.push('这些设置将作用于所有游戏配置。');
   if(kind(current)==='extension') details.push('扩展设置会对全部配置生效。');
   if(!await confirmAction('保存修改',['保存不会启动任务。',...details].join('\n')))return;
@@ -385,9 +430,9 @@ $('saveProfile').onclick=()=>job(async()=>{
 async function run(single){
   if(dirty()||isOccupied())return;
   const extension=kind(current)==='extension';
-  const label=extension?index.extensions[current].label:single?'仅运行「'+index.tasks[current]+'」':'运行整套配置';
+  const label=extension?index.extensions[current].label:single?'仅运行「'+taskLabel(current)+'」':'运行整套配置';
   const info=['游戏配置「'+picker.value+'」',...warnings(single?current:'')];
-  if(single)info.push('即使总开关关闭也会运行此项，完成后不会继续执行其他任务。');
+  if(single)info.push(current==='cosmicStrife'?'仅执行所选玩法，完成后不会继续执行其他任务。':'即使总开关关闭也会运行此项，完成后不会继续执行其他任务。');
   else if(!extension)info.splice(1,0,enabledLabels().join(' → '));
   if(extension)info.push('将使用此扩展已保存的设置操作当前游戏。');
   if(!await confirmAction(label,info.join('\n')))return;

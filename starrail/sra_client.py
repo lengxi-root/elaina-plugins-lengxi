@@ -21,6 +21,7 @@ TASKS = {
     'cosmicStrife': ('旷宇纷争', 'CosmicStrifeTask'),
     'missionAccomplished': ('完成后操作', 'MissionAccomplishTask'),
 }
+COSMIC_MODES = {'divergentUniverse.enabled': '差分宇宙', 'currencyWars.enabled': '货币战争'}
 BUSY = '已有任务在运行，本次请求未排队。请等当前任务结束后再运行整套配置。'
 _AUTOMATION = ('自动清体力', '刷一次', '领取奖励', '清日常')
 _KEYS = {key: key for key in 'wasdfmv1234'}
@@ -134,10 +135,19 @@ def enabled_tasks(data):
     return [key for key in TASKS if isinstance(data.get(key), dict) and data[key].get('enabled') is True]
 
 
-def task_summary(keys):
+def task_label(key, data):
+    if key == 'cosmicStrife':
+        modes = [title for flag, title in COSMIC_MODES.items() if data[key].get(flag)]
+        if modes:
+            return ' + '.join(modes)
+    return TASKS[key][0]
+
+
+def task_summary(data):
+    keys = enabled_tasks(data)
     if not keys:
         raise SRAError('此配置没有启用任何任务，请先在自动化配置中启用任务并保存。')
-    summary = ' → '.join(TASKS[k][0] for k in keys)
+    summary = ' → '.join(task_label(k, data) for k in keys)
     return summary + ('（仅启动，不会自动清体力或领奖）' if keys == ['startGame'] else '')
 
 
@@ -226,7 +236,7 @@ async def _configs(client, command, arg):
         if name not in visible:
             raise SRAError('找不到该配置，请查看「星铁配置列表」。')
         config = await _request(client, '/configs/' + quote(name, safe=''))
-        plan = task_summary(enabled_tasks(config))
+        plan = task_summary(config)
         payload = {'configName': name}
     await _request(client, '/task/run', payload)
     return f'已提交配置「{name}」\n{plan}' if payload else '已提交全部配置。'

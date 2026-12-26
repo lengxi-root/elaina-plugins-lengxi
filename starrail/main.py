@@ -18,7 +18,7 @@ from .sra_client import SRAError, execute, log_count
 
 __plugin_meta__ = {
     'name': '星铁自动化',
-    'version': '1.2.0',
+    'version': '1.2.1',
     'description': '主人群聊、私聊控制云星铁。发送「星铁自动化菜单」查看全部指令。',
     'author': 'MiaoR1Zibing / ElainaBot_v2 移植',
     'license': 'AGPL-3.0-only',

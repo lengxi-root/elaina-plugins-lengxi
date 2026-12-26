@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import aiohttp
 
-from .sra_client import _CONFIG, BUSY, SRAError, _request, _token, enabled_tasks, task_status, task_summary
+from .sra_client import _CONFIG, BUSY, COSMIC_MODES, SRAError, _request, _token, enabled_tasks, task_label, task_status, task_summary
 from .sra_client import TASKS as _TASKS
 
 _DATA = json.loads(Path(__file__).with_name('catalog.json').read_text(encoding='utf-8'))
@@ -36,8 +36,8 @@ def number(key, label, low, high, note=''):
     return field(key, label, 'integer', note, low=low, high=high)
 
 
-def group(section, label, *fields):
-    return dict(section=section, label=label, fields=list(fields))
+def group(section, label, *fields, when=None):
+    return dict(section=section, label=label, fields=list(fields), when=when)
 
 
 _DIFFICULTY = ['最低难度', '最高难度', '当前难度']
@@ -98,24 +98,30 @@ _PROFILE = [
     ),
     group(
         'cosmicStrife',
+        '选择玩法',
+        field('enabled', '旷宇纷争', 'derived'),
+        field('divergentUniverse.enabled', '启用差分宇宙'),
+        field('currencyWars.enabled', '启用货币战争'),
+    ),
+    group(
+        'cosmicStrife',
         '差分宇宙',
-        field('enabled', '启用旷宇纷争', note='差分宇宙和货币战争共用此总开关。'),
-        field('divergentUniverse.enabled', '差分宇宙'),
         select('divergentUniverse.mode', '运行方式', ['单层退出', '完整对局']),
         number('divergentUniverse.runtimes', '差分宇宙次数', 0, 99999),
         field('divergentUniverse.useTechnique', '使用秘技'),
         field('pointRewards.enabled', '积分满后停止并领奖'),
+        when='divergentUniverse.enabled',
     ),
     group(
         'cosmicStrife',
         '货币战争',
-        field('currencyWars.enabled', '启用货币战争'),
-        field('currencyWars.username', '开拓者名称', 'string', '使用游戏内的准确名称。'),
+        field('currencyWars.username', '开拓者名称', 'string', '必填，请填写游戏内的准确名称。'),
         select('currencyWars.mode', '博弈类型', ['标准博弈', '超频博弈']),
         select('currencyWars.difficulty', '难度', _DIFFICULTY),
         number('currencyWars.runtimes', '货币战争次数', 0, 99999),
         field('currencyWars.pointRewards', '积分奖励已满时跳过'),
         field('currencyWars.strategy', '攻略', 'select', choices=list(_DATA['strategies'].items())),
+        when='currencyWars.enabled',
     ),
     group(
         'cosmicStrife',
@@ -126,6 +132,7 @@ _PROFILE = [
         field('currencyWars.reroll.partners', '奇遇伙伴', 'string', '多项用空格分隔。'),
         field('currencyWars.reroll.investEnvironments', '投资环境', 'string', '多项用空格分隔。'),
         field('currencyWars.reroll.investStrategies', '投资策略', 'string', '不同阶段用分号分隔。'),
+        when='currencyWars.enabled',
     ),
     group(
         'cosmicStrife',
@@ -134,6 +141,7 @@ _PROFILE = [
         field('currencyWars.advanced.skipApplyStrategy', '跳过应用攻略'),
         field('currencyWars.advanced.skipHarvestCrystals', '跳过收取水晶'),
         field('currencyWars.advanced.skipEquip', '跳过装备分配'),
+        when='currencyWars.enabled',
     ),
     group(
         'missionAccomplished',
@@ -302,11 +310,28 @@ def _revision(visible):
     return hashlib.sha256(json.dumps(visible, sort_keys=True).encode()).hexdigest()
 
 
+def _check_cosmic(cw):
+    if not cw['enabled']:
+        return
+    _require(any(cw[flag] for flag in COSMIC_MODES), '请至少选择一个旷宇纷争玩法。')
+    if cw['currencyWars.enabled']:
+        _require(cw['currencyWars.username'].strip(), '请填写货币战争的开拓者名称。')
+        _require(cw['currencyWars.runtimes'] > 0, '货币战争次数至少为 1。')
+    if cw['divergentUniverse.enabled']:
+        _require(cw['divergentUniverse.runtimes'] > 0, '差分宇宙次数至少为 1。')
+
+
 def _patch(groups, data, changes):
     allowed = {(g['section'], f['key']): f for g in groups for f in g['fields']}
     _require(isinstance(changes, dict) and changes, '请先修改配置。')
     for sec, fields in changes.items():
         _require(isinstance(fields, dict) and fields)
+        if sec == 'cosmicStrife':
+            _require('enabled' not in fields, '玩法开关已更新，请刷新面板后重新选择。')
+            if COSMIC_MODES.keys() & fields.keys() and not data[sec]['enabled']:
+                # 旧配置及从任务列表移除的配置可能保留子开关，不能顺带恢复未选的玩法。
+                for flag in COSMIC_MODES:
+                    data[sec][flag] = False
         for key, val in fields.items():
             f = allowed.get((sec, key))
             _require(f and key in data[sec], '包含不支持的字段。')
@@ -319,11 +344,9 @@ def _patch(groups, data, changes):
         end = data['missionAccomplished']
         _require(sum(bool(end[k]) for k in ('exitApp', 'logoff', 'sleep', 'shutdown')) <= 1, '退出助手、注销、睡眠、关机只能选择一项。')
         cw = data['cosmicStrife']
-        if cw['enabled'] and cw['currencyWars.enabled']:
-            _require(cw['currencyWars.username'].strip(), '请填写货币战争的开拓者名称。')
-            _require(cw['currencyWars.runtimes'] > 0, '请填写货币战争执行次数。')
-        if cw['enabled'] and cw['divergentUniverse.enabled']:
-            _require(cw['divergentUniverse.runtimes'] > 0, '请填写差分宇宙执行次数。')
+        if COSMIC_MODES.keys() & changes.get('cosmicStrife', {}).keys():
+            cw['enabled'] = any(cw[flag] for flag in COSMIC_MODES)
+        _check_cosmic(cw)
         power = data['trailblazePower']
         if power['replenish.enabled']:
             _require(power['replenish.times'] > 0, '允许补充体力时请指定最多补充次数。')
@@ -380,7 +403,13 @@ async def _load(client, kind, name):
 
 def _response(groups, data):
     visible = _clean(groups, data)
-    return dict(groups=groups, values=visible, revision=_revision(visible), warnings=_warnings(data))
+    revision = _revision(visible)
+    cw = visible.get('cosmicStrife')
+    if cw and not cw['enabled']:
+        # 版本校验使用原始值，页面开关只反映实际会执行的玩法。
+        for flag in COSMIC_MODES:
+            cw[flag] = False
+    return dict(groups=groups, values=visible, revision=revision, warnings=_warnings(data))
 
 
 def _plan(name, data):
@@ -408,16 +437,19 @@ def _plan(name, data):
                 parts.append(f'共 {len(jobs)} 个副本')
             detail = '、'.join(parts) or '未设副本、培养目标或多倍活动'
         elif key == 'cosmicStrife':
-            detail = (
-                '、'.join(title for flag, title in [('divergentUniverse.enabled', '差分宇宙'), ('currencyWars.enabled', '货币战争')] if values.get(flag))
-                or '未选玩法'
-            )
+            parts = []
+            if values.get('divergentUniverse.enabled'):
+                parts.append(f'差分宇宙 {values["divergentUniverse.runtimes"]} 次')
+            if values.get('currencyWars.enabled'):
+                title = '刷开局' if values.get('currencyWars.reroll.enabled') else '货币战争'
+                parts.append(f'{title} {values["currencyWars.runtimes"]} 次')
+            detail = ' → '.join(parts) or '未选玩法'
         else:
             detail = (
                 '、'.join(f['label'] for g in _PROFILE if g['section'] == key for f in g['fields'] if f['key'] != 'enabled' and values.get(f['key']) is True)
                 or '未选子项'
             )
-        rows.append(dict(key=key, label=_TASKS[key][0], detail=detail))
+        rows.append(dict(key=key, label=task_label(key, data), detail=detail))
     if not rows:
         notes.append('暂未启用任务，请在自动化配置中打开所需开关。')
     elif keys == ['startGame']:
@@ -430,11 +462,12 @@ def _plan(name, data):
 async def _remove(client, path, name, key, data):
     _require(isinstance(key, str) and key in enabled_tasks(data), '该任务不存在或已经移除。请刷新任务列表。')
     # SRA 的五项任务由 enabled 控制，关闭目标项可保留其参数和整个副本队列。
+    label = task_label(key, data)
     data[key]['enabled'] = False
     await _request(client, path, data, method='PUT')
     _, _, saved = await _load(client, 'profile', name)
     _require(_clean(_PROFILE, saved) == _clean(_PROFILE, data), '保存结果与预期不符，请刷新配置核对。')
-    return dict(_plan(name, saved), message=f'已从「{name}」移除「{_TASKS[key][0]}」，详细设置已保留。')
+    return dict(_plan(name, saved), message=f'已从「{name}」移除「{label}」，详细设置已保留。')
 
 
 async def _editor(client, body):
@@ -491,6 +524,9 @@ async def _editor(client, body):
         payload = changes if kind == 'general' else (data['extension'] if kind == 'extension' else data)
         await _request(client, path, payload, method='PUT')
         _, new_groups, updated = await _load(client, kind, name)
+        if 'cosmicStrife' in changes:
+            for key in ('enabled', *COSMIC_MODES):
+                _require(updated['cosmicStrife'][key] == data['cosmicStrife'][key], '助手未保存玩法开关，请重新载入核对。')
         for section, fields in changes.items():
             for key in fields:
                 _require(updated[section].get(key) == data[section][key], '助手未保存全部更改，请重新载入核对。')
@@ -523,10 +559,13 @@ async def _editor(client, body):
         await _request(client, f'/extensions/{name}/run?config=' + quote(profile, safe=''), {})
     elif section := body.get('single'):
         _require(isinstance(section, str) and section in _TASKS)
+        if section == 'cosmicStrife':
+            _require(data[section]['enabled'], '请先启用差分宇宙或货币战争并保存。')
+            _check_cosmic(data[section])
         await _request(client, '/task/single', {'taskName': _TASKS[section][1], 'configName': name})
-        return dict(message=f'已提交单项「{_TASKS[section][0]}」，不会继续执行其他任务。')
+        return dict(message=f'已提交单项「{task_label(section, data)}」，不会继续执行其他任务。')
     else:
-        summary = task_summary(enabled_tasks(data))
+        summary = task_summary(data)
         await _request(client, '/task/run', {'configName': name})
         return dict(message='已提交整套配置。' + summary)
     return dict(message='已提交扩展，请查看运行状态。')
