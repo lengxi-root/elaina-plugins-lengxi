@@ -493,8 +493,10 @@ async def _editor(client, body):
         _require(name in _EXTENSIONS)
         await _request(client, f'/extensions/{name}/stop', {})
         return dict(message='已请求停止扩展。')
-    status = await _request(client, '/task/status')
-    _require(status.get('status') in ('idle', 'completed', 'stopped', 'failed'), BUSY if op == 'run' else '正在执行任务，请在当前任务结束后再修改。')
+    # 全局和扩展设置有独立的保存接口，不改本次执行的任务列表。
+    if not (op == 'save' and kind in ('general', 'extension')):
+        status = await _request(client, '/task/status')
+        _require(status.get('status') in ('idle', 'completed', 'stopped', 'failed'), BUSY if op == 'run' else '正在执行任务，请在当前任务结束后再修改。')
     if op == 'create':
         _require(kind == 'profile' and _valid_name(name) and not name.isdecimal() and name.lower() != 'all', '请使用不含路径符号的非纯数字配置名。')
         _require(name not in await _names(client), '配置名已存在。')
@@ -554,9 +556,8 @@ async def _editor(client, body):
     if kind == 'extension':
         info = (await _extensions(client)).get(name)
         _require(info and info['executable'], '此扩展随游戏启动生效。')
-        profile = body.get('profile')
-        _require(_valid_name(profile) and profile in await _names(client), '请选择有效的游戏配置。')
-        await _request(client, f'/extensions/{name}/run?config=' + quote(profile, safe=''), {})
+        # SRA 2.28.1 的 config 参数会改变扩展保存路径，不能把游戏配置当作扩展配置。
+        await _request(client, f'/extensions/{name}/run', {})
     elif section := body.get('single'):
         _require(isinstance(section, str) and section in _TASKS)
         if section == 'cosmicStrife':

@@ -145,13 +145,16 @@ function updateButtons(){
   const order=mode==='profile'&&draft?enabledLabels():[];
   $('planPreview').hidden=mode!=='profile'||!draft;
   $('planPreview').textContent=(changed?'保存后顺序：':'整套顺序：')+(order.join(' → ')||'未启用任务');
-  $('saveProfile').disabled=!ref||!changed||locked;
+  const shared=mode==='general'||mode==='extension';
+  const saveBlocked=!shared&&isOccupied();
+  $('saveProfile').disabled=!ref||!changed||busy||saveBlocked;
+  $('saveProfile').title=saveBlocked?'任务结束后可保存当前任务配置':!changed?'修改设置后即可保存':'';
   $('runSection').hidden=mode!=='profile';
   $('runProfile').hidden=mode!=='profile'&&!ext;
   const noModes=current==='cosmicStrife'&&!modeLabels().length;
   if(mode==='profile')$('runSection').textContent=noModes?'请先选择玩法':'仅运行「'+taskLabel(current)+'」';
   $('runProfile').textContent=ext?'启动扩展':'运行整套配置';
-  const cannotRun=locked||!ref||changed||!picker.value;
+  const cannotRun=locked||!ref||changed||(!ext&&!picker.value);
   $('runSection').disabled=cannotRun||noModes;
   $('runProfile').disabled=cannotRun||(!ext&&!order.length);
   $('stopExtension').hidden=!ext;
@@ -167,7 +170,9 @@ function updateButtons(){
 }
 function changed(){
   updateButtons();
-  hint(dirty()?'有未保存的更改。保存后可运行。':'配置已同步。');
+  if(!dirty())hint('配置已同步。');
+  else if(kind(current)==='profile')hint(isOccupied()?'任务结束后可保存修改。':'有未保存的更改。保存后可运行。');
+  else hint('有未保存的更改，请点「保存修改」。');
 }
 async function job(fn){
   if(busy) return;
@@ -283,9 +288,13 @@ function inputFor(sec,f){
   }
   input.dataset.field=f.key;
   input.setAttribute('aria-label',f.label);
-  input.oninput=()=>{
-    draft[sec][f.key]=f.type==='select'?f.choices[Number(input.value)][0]:
+  input.oninput=input.onchange=()=>{
+    if(!input.isConnected||busy)return;
+    if(f.type==='select'&&input.value==='-1')return;
+    const next=f.type==='select'?f.choices[Number(input.value)][0]:
       f.type==='boolean'?input.checked:input.type==='number'?input.valueAsNumber:input.value;
+    if(Object.is(draft[sec][f.key],next))return;
+    draft[sec][f.key]=next;
     if(sec==='cosmicStrife'&&Object.hasOwn(cosmicModes,f.key)){
       draft[sec].enabled=modeLabels().length>0;
       render();
@@ -301,8 +310,8 @@ function render(){
   fields.replaceChildren();
   const mode=kind(current);
   if(mode==='extension'||mode==='general'){
-    fields.append(el('div','warn',mode==='general'?'全局设置对所有配置生效。云游戏模式保持开启。':
-      '扩展配置全局共享。启动时使用顶部所选的游戏配置。'+(current==='AccountSwitch'?'自动切号随启动游戏生效。':'')));
+    fields.append(el('div','warn',mode==='general'?'全局设置对所有配置生效。任务运行中可保存，部分设置下次启动时生效。':
+      '扩展设置全局共享。任务运行中可保存，保存不会启动扩展。'+(current==='AccountSwitch'?'自动切号随启动游戏生效。':'')));
   }else if(current==='missionAccomplished'){
     fields.append(el('div','warn','系统级动作可能关闭服务或中断远程连接。Linux 容器不一定支持桌面版退出、睡眠、注销和关机。'));
   }else if(current==='startGame'){
@@ -431,14 +440,14 @@ async function run(single){
   if(dirty()||isOccupied())return;
   const extension=kind(current)==='extension';
   const label=extension?index.extensions[current].label:single?'仅运行「'+taskLabel(current)+'」':'运行整套配置';
-  const info=['游戏配置「'+picker.value+'」',...warnings(single?current:'')];
+  const info=extension?[]:['游戏配置「'+picker.value+'」',...warnings(single?current:'')];
   if(single)info.push(current==='cosmicStrife'?'仅执行所选玩法，完成后不会继续执行其他任务。':'即使总开关关闭也会运行此项，完成后不会继续执行其他任务。');
   else if(!extension)info.splice(1,0,enabledLabels().join(' → '));
   if(extension)info.push('将使用此扩展已保存的设置操作当前游戏。');
   if(!await confirmAction(label,info.join('\n')))return;
   if(isOccupied())throw Error('已有任务在运行，本次请求未排队。');
   try{
-    const result=await api('run',{confirm:true,single:single?current:'',profile:picker.value,revision:ref.revision});
+    const result=await api('run',{confirm:true,single:single?current:'',revision:ref.revision});
     hint(result.message,'ok');
     submitted();
   }catch(e){statusCheck();throw e}
