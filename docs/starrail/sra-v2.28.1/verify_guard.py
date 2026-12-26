@@ -1,9 +1,11 @@
 """离线模拟 SRA 货币战争的按钮识别与遮罩恢复，仅取补丁文件中的待测方法。"""
 
 import ast
+import re
 import sys
 from collections import deque
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, sentinel
 
 if len(sys.argv) != 2 or not __debug__:
@@ -17,12 +19,13 @@ MISS = (-1, None)
 def extract():
     tree = ast.parse(SOURCE.read_text(encoding='utf-8-sig'), filename=str(SOURCE))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'CurrencyWars')
-    wanted = {'_cw_obstruction', '_wait_battle_button', 'battle'}
+    wanted = {'_cw_read', '_cw_panel_state', '_cw_card_guard', '_cw_obstruction', '_wait_battle_button', 'battle', '_get_character_in_area'}
     methods = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
     assert {fn.name for fn in methods} == wanted
     plain = ast.parse('from __future__ import annotations\nclass Guard:\n    pass')
     plain.body[-1].body = methods
-    namespace = {'logger': Mock(), 'CWIMG': sentinel}
+    plain.body[1:1] = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == '_merge_ocr_lines']
+    namespace = {'logger': Mock(), 'CWIMG': sentinel, 're': re, 'Characters': SimpleNamespace(get_character=lambda name: sentinel.character)}
     exec(compile(plain, str(SOURCE), 'exec'), namespace)
     return namespace['Guard']
 
@@ -105,7 +108,92 @@ def wait(guard):
     return guard._wait_battle_button(list(LABELS), dict(REGION))
 
 
+class SlotOperator(Operator):
+    def __init__(self, panels, names):
+        super().__init__([])
+        self.panels = deque(panels)
+        self.names = deque(names)
+        self.probes = 0
+
+    def mouse_down(self, x, y, **kwargs):
+        self.events.append('down')
+        self.actions.append(('down', x, y))
+
+    def mouse_up(self, x, y, **kwargs):
+        self.events.append('up')
+        self.actions.append(('up', x, y))
+
+    def sleep(self, delay):
+        self.events.append(('sleep', delay))
+
+    def locate(self, template):
+        self.probes += 1
+        return super().locate(template)
+
+    def ocr(self, **region):
+        panel = region['from_y'] > 0.6
+        self.events.append('panel' if panel else 'name')
+        source = self.panels if panel else self.names
+        if not source:
+            raise AssertionError(self.events)
+        text = source.popleft()
+        if isinstance(text, Exception):
+            raise text
+        return [([(0, 0), (24, 0), (24, 14), (0, 14)], text, 0.96)] if text else []
+
+
+def read_slot(panels, names, *, idx=8, prep=True):
+    guard = Guard()
+    guard.in_hand_area = [(0.229, 0.844)] * 7 + [(0.684, 0.844), (0.749, 0.844)]
+    guard.operator = op = SlotOperator(panels, names)
+    op.preparation = prep
+    slots = [sentinel.cache] * 9
+    slots[idx] = None
+    if idx == 8:
+        slots[idx] = sentinel.cache
+        # 原函数 force=True 会扫全队，前八个干净角色不触发右侧 OCR。
+        op.names.extendleft(['前八格'] * 8)
+    result = guard._get_character_in_area(guard.in_hand_area, slots, force=idx == 8)
+    if idx == 8:
+        assert slots[:8] == [sentinel.character] * 8, op.events
+        assert op.events[:40] == ['down', ('sleep', 0.2), 'up', 'name', 'point'] * 8
+        op.actions = op.actions[24:]
+        op.events = op.events[40:]
+    assert not op.names and not op.panels, op.events
+    return result[idx], op
+
+
+def slot_tests():
+    card = '详情 出售 推荐'
+    blank = ('point', 0.3, 0.5)
+    down = ('down', 0.749, 0.844)
+    assert 936 < 0.749 * 1280 < 1060 and 594 < 0.844 * 720 < 627
+    for text, prep in [('', True), ('出战', False), ('详情 出战', True), ('详情出售', False), (ValueError('读图失败'), True)]:
+        value, op = read_slot([text], [], prep=prep)
+        assert value is sentinel.cache and not op.actions and op.events == ['panel'], op.events
+    print('PASS 第九格未确认备战、遮挡不明、OCR 异常时都不点，保留旧值')
+    for text in ['出战', '跳过', '幕后茶歇', '选择主角']:
+        value, op = read_slot([text], ['新角色'])
+        assert value is sentinel.character and op.actions[0] == down and op.probes == 1
+    print('PASS 备战、无遮挡时正常读取第九格，前八个已识别角色无额外检测')
+    value, op = read_slot([card, '出战'], ['新角色'])
+    assert value is sentinel.character and op.actions[:2] == [blank, down]
+    assert op.events[:5] == ['panel', 'point', ('sleep', 0.5), 'panel', 'down'], op.events
+    for text in [card, '', '推荐', '详情 跳过', ValueError('复核失败')]:
+        value, op = read_slot([card, text], [])
+        assert value is sentinel.cache and op.actions == [blank], op.actions
+    print('PASS 只在收起卡片、等待、再次确认无遮挡后读取第九格，未收起不重试')
+    for fail in ['', ValueError('姓名识别失败')]:
+        _, op = read_slot([card], [fail], idx=7)
+        assert op.actions[-1] == blank and op.events.count('panel') == 1
+        for text, prep in [('', True), ('详情', True), (card, False), (ValueError('异常'), True)]:
+            _, op = read_slot([text], [fail], idx=7, prep=prep)
+            assert 'point' not in op.events and 'esc' not in op.events and op.events.count('panel') == 1
+    print('PASS 姓名为空或异常仅收起确认的卡片，未确认时不误点')
+
+
 def tests():
+    slot_tests()
     for prep, title, menu, panel, expected in [
         (False, ['角 色', '详情'], ['光 锥', '遗器'], [], 'detail'),
         (False, ['角色详情'], ['行迹', '星魂'], [], 'detail'),

@@ -1,30 +1,74 @@
 --- a/tasks/currency_wars/CurrencyWars.py
 +++ b/tasks/currency_wars/CurrencyWars.py
-@@ -769,4 +769,5 @@
+@@ -722,4 +722,8 @@
+                 if target_character_list[index] is not None and not force:
+                     continue  # 已有角色则跳过
++                # 第九格与右侧角色卡的“详情”重合。无法确认无遮挡时保留缓存。
++                if areas is self.in_hand_area and index == 8 and self._cw_card_guard(last_slot=True) != "clear":
++                    logger.warning("货币战争未确认第九格无遮挡，跳过读取")
++                    continue
+                 self.operator.mouse_down(*area, trace=False)
+                 self.operator.sleep(0.2)
+@@ -769,4 +773,5 @@
                          logger.warning(f"OCR识别到角色名称：{name}，但未在角色列表中找到匹配项")
                          target_character_list[index] = Characters.new_character(name)  # 新增临时角色
 +                        self.operator.click_point(0.3, 0.5, trace=True)  # 未知角色也要关闭信息框
                          continue
                      if count_stars and not char.is_npc:
-@@ -1004,4 +1005,48 @@
+@@ -781,9 +786,11 @@
+                     self.operator.click_point(0.3, 0.5, trace=True)  # 点击空白处关闭信息框
+                 else:
+-                    target_character_list[index] = None  # 未识别到角色
++                    if self._cw_card_guard() != "card":
++                        target_character_list[index] = None  # 未识别到角色
+
+             except Exception as e:
+                 # 捕获点击或OCR异常（如坐标错误、识别失败）
+                 logger.error(f"获取区域[{index}]角色失败：{str(e)}")
++                self._cw_card_guard()
+
+         return target_character_list
+@@ -1004,4 +1011,70 @@
          return next((i for i, c in enumerate(self.in_hand_character) if c is None), None)
 
++    def _cw_read(self, x1, y1, x2, y2):
++        rows = self.operator.ocr(from_x=x1, from_y=y1, to_x=x2, to_y=y2,
++                                 confidence=0.78, trace=False)
++        return "".join("".join(row[1].split()) for row in rows or ())
++
++    def _cw_panel_state(self, check_clear=False) -> str:
++        # 空位只检查右下角，不扫整页。仅在需读第九格时同时识别出战区域。
++        text = self._cw_read(0.715, 0.65 if check_clear else 0.694, 0.987, 0.889)
++        if "详情" in text and ("出售" in text or "推荐" in text):
++            state = "card"
++        elif (check_clear and not any(t in text for t in ("详情", "出售", "推荐"))
++              and any(t in text for t in ("出战", "跳过", "幕后茶歇", "选择主角"))):
++            state = "clear"
++        else:
++            return ""
++        return state if self.operator.locate(CWIMG.PREPARATION_STAGE) is not None else ""
++
++    def _cw_card_guard(self, last_slot=False) -> str:
++        """只收起已确认的卡片。第九格须等待动画后重新确认备战按钮可见。"""
++        try:
++            state = self._cw_panel_state(last_slot)
++            if state == "card":
++                self.operator.click_point(0.3, 0.5, trace=False)
++                self.operator.sleep(0.5)
++                if last_slot:
++                    state = self._cw_panel_state(True)
++            return state
++        except Exception as exc:
++            logger.warning(f"货币战争检查备战侧栏失败：{exc}")
++            return ""
++
 +    def _cw_obstruction(self) -> str:
 +        """仅在确认详情页或备战侧栏时允许恢复操作。"""
-+        def read(x1, y1, x2, y2):
-+            rows = self.operator.ocr(from_x=x1, from_y=y1, to_x=x2, to_y=y2,
-+                                     confidence=0.78, trace=False)
-+            return "".join("".join(row[1].split()) for row in rows or ())
-+
-+        if "角色详情" in read(0.017, 0.025, 0.195, 0.11):
-+            menu = read(0.066, 0.10, 0.168, 0.658)
++        if "角色详情" in self._cw_read(0.017, 0.025, 0.195, 0.11):
++            menu = self._cw_read(0.066, 0.10, 0.168, 0.658)
 +            if sum(label in menu for label in ("光锥", "行迹", "遗器", "星魂")) >= 2:
 +                return "detail"
-+        if self.operator.locate(CWIMG.PREPARATION_STAGE) is not None:
-+            panel = read(0.715, 0.694, 0.987, 0.889)
-+            if "详情" in panel and ("出售" in panel or "推荐" in panel):
-+                return "card"
-+        return ""
++        return self._cw_panel_state()
 +
 +    def _wait_battle_button(self, labels, region):
 +        """保留正常识别流程，遮挡消除后重新核实阵容及按钮位置。"""
@@ -55,7 +99,7 @@
 +
      def battle(self) -> bool:
          # 按钮偶现点击不生效：点击后需确认按钮消失，未消失则重试
-@@ -1014,5 +1059,5 @@
+@@ -1014,5 +1087,5 @@
              # 此时点击出战不会生效，先处理掉事件再继续
              self.handle_special_event()
 -            index, box = self.operator.wait_ocr_any(button_labels, **button_region)
