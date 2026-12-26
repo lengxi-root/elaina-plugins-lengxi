@@ -10,6 +10,7 @@ import yaml
 from aiohttp import web
 from core.plugin.web_pages import register_page, register_route
 
+from .profiles import editor
 from .sra_client import SRAError
 
 _DEFAULTS = {'target': '信用点', 'group_control': True, 'group_screenshot': True, 'menu_image': True, 'refresh': 0}
@@ -59,8 +60,8 @@ def _error(message, status=400):
     return web.json_response({'success': False, 'message': message}, status=status, headers=_HEADERS)
 
 
-async def _body(request):
-    if request.content_type != 'application/json' or not 0 < (request.content_length or 0) <= 2048:
+async def _body(request, limit=2048):
+    if request.content_type != 'application/json' or not 0 < (request.content_length or 0) <= limit:
         return None
     try:
         body = await request.json()
@@ -69,13 +70,36 @@ async def _body(request):
     return body if isinstance(body, dict) else None
 
 
-def setup_panel(context, run, activity):
+def setup_panel(context, run, activity, game_lock):
     path = Path(context.get_data_path('config.yaml'))
     settings = context.ensure_config(_DEFAULTS.copy())
     if not _valid(settings):
         settings = dict(_DEFAULTS, group_control=False, group_screenshot=False)
     save_lock = asyncio.Lock()
-    register_page('starrail', '星铁自动化', source_name=context.name, html_file=context.get_resource_path('panel.html'), icon='rocket')
+
+    def read(filename):
+        return Path(context.get_resource_path(filename)).read_text(encoding='utf-8')
+
+    html = read('panel.html').replace('<!-- editor -->', read('editor.html')).replace('/* tasklist */', read('tasklist.js'))
+    register_page('starrail', '星铁自动化', source_name=context.name, html=html, icon='rocket')
+
+    @register_route('POST', _BASE + '/editor')
+    async def edit_config(request):
+        body = await _body(request, 131072)
+        if not body:
+            return _error('配置请求无效或过大。')
+        try:
+            async with game_lock:
+                result = await editor(body)
+            return web.json_response({'success': True, **result}, headers=_HEADERS)
+        except SRAError as exc:
+            return _error(str(exc), 409)
+        except TimeoutError:
+            return _error('助手超时，操作可能已经执行。请先重新载入。', 504)
+        except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError, RecursionError):
+            return _error('无法解析配置，请检查参数和助手版本。')
+        except (OSError, aiohttp.ClientError):
+            return _error('无法连接助手。', 502)
 
     @register_route('GET', _BASE + '/settings')
     async def get_settings(request):

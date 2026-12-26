@@ -17,7 +17,7 @@ from .sra_client import SRAError, execute, log_count
 
 __plugin_meta__ = {
     'name': '星铁自动化',
-    'version': '1.0.0',
+    'version': '1.1.0',
     'description': '主人群聊、私聊控制云星铁。发送「星铁自动化菜单」查看全部指令。',
     'author': 'MiaoR1Zibing / ElainaBot_v2 移植',
     'license': 'AGPL-3.0-only',
@@ -72,7 +72,7 @@ async def _run(command, arg, group):
         return await execute(command, arg, group=group)
 
 
-_settings = setup_panel(ctx, _run, _activity)
+_settings = setup_panel(ctx, _run, _activity, _lock)
 
 
 @handler(

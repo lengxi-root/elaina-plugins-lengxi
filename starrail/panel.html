@@ -99,7 +99,8 @@ dialog .buttons{justify-content:flex-end;margin-top:20px}
     <div class="row"><span class="brand"><svg><use href="#planet"/></svg></span><div><h1>星铁自动化</h1><p class="caption">云星铁 · Star Rail Assistant</p></div></div>
     <div class="actions"><span class="status" id="status">连接中</span>
       <button id="reload"><svg><use href="#refresh"/></svg>刷新</button>
-      <button id="openSettings" disabled><svg><use href="#sliders"/></svg>设置</button>
+      <button id="editTasks" class="primary"><svg><use href="#sliders"/></svg>自动化配置</button>
+      <button id="openSettings" disabled>插件设置</button>
     </div>
   </header>
   <div class="layout">
@@ -135,7 +136,7 @@ dialog .buttons{justify-content:flex-end;margin-top:20px}
         </div>
         <p class="caption">在游戏主界面执行，每次消耗 10 点开拓力，不补充体力。</p>
         <div class="line"></div>
-        <div class="between"><h2>已保存的配置</h2><button class="flat" id="getConfigs" aria-label="刷新配置列表"><svg><use href="#refresh"/></svg></button></div>
+        <div class="between"><h2>已保存的配置</h2><div class="row"><button class="flat" id="editSelected">编辑配置</button><button class="flat" id="getConfigs" aria-label="刷新配置列表"><svg><use href="#refresh"/></svg></button></div></div>
         <div class="row" style="margin:10px 0"><select class="flex" id="names" aria-label="选择配置"></select><button data-action="运行" id="run" disabled>运行配置</button></div>
         <p class="caption">按助手中保存的原始设置执行。</p>
         <div class="line"></div>
@@ -152,7 +153,7 @@ dialog .buttons{justify-content:flex-end;margin-top:20px}
 </main>
 <dialog id="preferences">
   <form id="settingsForm">
-    <h2>自动化设置</h2>
+    <h2>插件设置</h2>
     <label class="pref">默认材料<select id="target"><option>信用点</option><option>经验书</option><option>光锥经验</option></select></label>
     <label class="pref">画面自动刷新<select id="refresh"><option value="0">手动刷新</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="30">30 秒</option></select></label>
     <div class="line"></div>
@@ -390,5 +391,6 @@ window.addEventListener('pagehide',()=>{clearInterval(timer);clearImage($('game'
 request('settings').then(apply).catch(e=>notify(e.message,true));
 update();
 </script>
+<!-- editor -->
 </body>
 </html>

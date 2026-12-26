@@ -1,0 +1,390 @@
+<style>
+#editor{width:min(1080px,96vw);height:min(840px,94dvh);max-width:96vw;max-height:94dvh;padding:0;overflow:hidden;background:var(--bg)}
+#editor[open]{display:flex;flex-direction:column}
+#editor .toolbar,#editor .bottom{background:#fff;padding:15px 19px;gap:10px;display:flex;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border)}
+#editor .toolbar>.row:first-child{margin-right:auto}#editor .toolbar h2{white-space:nowrap}#editor .toolbar .iconclose{margin-left:4px}
+#editor .bottom{border-top:1px solid var(--border);border-bottom:none}
+#editor .toolbar select{max-width:min(33vw,250px)}
+#editor .editor-content{display:grid;grid-template-columns:182px minmax(0,1fr);min-height:0;flex:1}
+#editor nav{background:#fff;padding:15px 10px;overflow:auto;border-right:1px solid var(--border)}
+#editor nav strong{display:block;margin:12px 10px 6px;font-size:12px;color:var(--muted)}
+#editor nav button{display:flex;justify-content:flex-start;width:100%;border:none;gap:9px;margin:2px 0;min-height:38px;color:var(--text2)}
+#editor nav button.active{background:var(--light);color:#4552d9;font-weight:650}
+#editor nav i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#d1d3e0;flex:none}
+#editor nav .enabled i{background:#29a28d}
+#editor nav .active:not(.enabled) i{background:var(--accent)}
+#editor .editor-fields{padding:16px;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+#editor .card{margin-bottom:12px;padding:16px}
+#editor .card:last-child{margin-bottom:0}
+#editor h3{font-size:14px;font-weight:650;margin:0 0 14px;display:flex;align-items:center;gap:8px}
+#editor h3:before{content:'';display:block;width:3px;height:15px;background:var(--accent);border-radius:2px}
+#editor .option-grid{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#editor .form-row{display:flex;gap:6px 10px;min-width:0;flex-direction:column;align-self:start;color:var(--text2);font-size:13px}
+#editor .form-row.toggle{display:grid;grid-template-columns:1fr auto;align-items:center;background:var(--bg);padding:10px 12px;border-radius:9px}
+#editor .form-row.wide{grid-column:1/-1}
+#editor .form-row .caption{grid-column:1/-1;font-weight:400;display:block;overflow-wrap:anywhere}
+#editor .form-row select,#editor .form-row input:not([type=checkbox]),#editor textarea,#profileName{width:100%;min-width:0;max-width:100%;font-size:13px;font-family:inherit;background:white;border:1px solid var(--border);border-radius:8px;padding:8px 10px;min-height:37px;color:var(--text);outline-offset:1px}
+#editor textarea{resize:vertical;min-height:82px}
+#editor .form-row input:invalid{border-color:#ca596b}
+#editor .warn{font-size:12px;color:#966012;padding:10px 13px;border-radius:8px;background:#fff7e5;margin-bottom:14px}
+#editor .hint{font-size:13px;color:var(--text2);line-height:1.65}
+#editor .hint.error{color:var(--danger)}
+#editor .hint.ok{color:var(--teal)}
+#editor .bottom .hint{flex:1;min-width:105px}
+#editor .bottom button{padding:7px 12px}
+#editor .iconclose{font-size:24px;width:36px;padding:0}
+#editor[aria-busy=true] .editor-content,#editor[aria-busy=true] .bottom{opacity:.58;pointer-events:none}
+#nameDialog input{display:block;margin:12px 0 4px}
+@media(max-width:760px){
+  #editor{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border:none;border-radius:0}
+  #editor .toolbar,#editor .bottom{padding:10px;gap:7px}
+  #editor .toolbar h2{font-size:15px;flex:1}
+  #editor .toolbar>.row:first-child{flex:1 1 70%}#editor .toolbar select{max-width:100%;width:110px;flex:1 1 45%;order:3}
+  #editor .toolbar .profile-edit{order:4;gap:5px}#editor .profile-edit button{padding:5px 8px}
+  #editor .editor-content{grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+  #editor nav{display:flex;align-items:center;gap:5px;padding:7px 9px;border-right:0;border-bottom:1px solid var(--border);scrollbar-width:thin}
+  #editor nav strong{display:none}
+  #editor nav button{width:auto;flex:none;min-height:32px;padding:5px 9px}
+  #editor .editor-fields{padding:10px}
+  #editor .card{padding:13px}
+  #editor .option-grid{grid-template-columns:minmax(0,1fr);gap:11px}
+  #editor .bottom .hint{flex:1 1 100%;font-size:12px}
+  #editor .bottom button{flex:1;padding:6px 9px}
+}
+</style>
+<dialog id="editor" aria-labelledby="editorTitle">
+  <div class="toolbar">
+    <div class="row"><span class="icon"><svg><use href="#sliders"/></svg></span><h2 id="editorTitle">自动化配置</h2></div>
+    <select id="profilePicker" aria-label="当前任务配置"></select>
+    <div class="row profile-edit">
+      <button id="newProfile">新建</button>
+      <button class="danger" id="removeProfile">移除</button>
+    </div>
+    <button id="closeEditor" class="flat iconclose" aria-label="关闭配置">×</button>
+  </div>
+  <div class="editor-content">
+    <nav id="categories" aria-label="配置类别"></nav>
+    <div id="fields" class="editor-fields"></div>
+  </div>
+  <div class="bottom">
+    <span id="editState" class="hint" role="status" aria-live="polite"></span>
+    <button id="reloadProfile">重载</button>
+    <button id="stopExtension" class="danger">停止扩展</button>
+    <button id="runSection">运行此项</button>
+    <button id="runProfile" class="soft">运行配置</button>
+    <button id="saveProfile" class="primary">保存修改</button>
+  </div>
+</dialog>
+<dialog id="nameDialog">
+  <form id="nameForm">
+    <h2 id="nameTitle"></h2><p id="nameHelp"></p>
+    <input id="profileName" aria-label="配置名" maxlength="64" autocomplete="off" required>
+    <div class="row buttons">
+      <button type="button" id="cancelName">取消</button>
+      <button id="nameSubmit" class="primary">新建</button>
+    </div>
+  </form>
+</dialog>
+<script>
+/* tasklist */
+
+(()=>{
+const dlg=$('editor'), fields=$('fields'), picker=$('profilePicker'), nav=$('categories');
+let index, current, draft, ref, busy=false;
+const kind=key=>key==='general'?'general':Object.hasOwn(index.tasks,key)?'profile':'extension';
+const keyName=()=>kind(current)==='profile'?picker.value:kind(current)==='extension'?current:'';
+const el=(tag,cls='',text='')=>{
+  const v=document.createElement(tag);
+  if(cls) v.className=cls;
+  if(text) v.textContent=text;
+  return v;
+};
+function hint(text,type=''){
+  $('editState').textContent=text;
+  $('editState').className='hint '+type;
+}
+function diff(){
+  const changes={};
+  if(!ref||!draft) return changes;
+  for(const [section, obj] of Object.entries(draft)){
+    for(const [k,v] of Object.entries(obj)){
+      if(JSON.stringify(v)!==JSON.stringify(ref.values[section][k])){
+        (changes[section]??={})[k]=v;
+      }
+    }
+  }
+  return changes;
+}
+function dirty(){return !!Object.keys(diff()).length}
+function updateButtons(){
+  const mode=index && current?kind(current):'';
+  const ext=mode==='extension' && index.extensions[current].executable;
+  const changed=dirty();
+  $('saveProfile').disabled=!ref||!changed||busy;
+  $('runSection').hidden=mode!=='profile';
+  $('runProfile').hidden=mode!=='profile'&&!ext;
+  $('runProfile').textContent=ext?'启动扩展':'运行配置';
+  $('runSection').disabled=$('runProfile').disabled=busy||!ref||changed||!picker.value;
+  $('stopExtension').hidden=!ext;
+  $('removeProfile').disabled=busy||!picker.value||picker.value.toLowerCase()==='default'||mode!=='profile';
+  $('newProfile').disabled=busy||!index;
+  $('reloadProfile').disabled=busy;
+  picker.disabled=busy||!index;
+  if(index) for(const btn of nav.querySelectorAll('button')){
+    const key=btn.dataset.key;
+    btn.classList.toggle('enabled',Boolean(draft?.[key]?.enabled));
+    btn.classList.toggle('active',key===current);
+  }
+}
+function changed(){
+  updateButtons();
+  hint(dirty()?'有未保存的更改。保存后可运行。':'配置已同步。');
+}
+async function job(fn){
+  if(busy) return;
+  busy=true;
+  dlg.setAttribute('aria-busy','true');
+  fields.inert=nav.inert=true;
+  updateButtons();
+  try{await fn()}
+  catch(e){hint(e.message,'error')}
+  finally{
+    busy=false;
+    fields.inert=nav.inert=false;
+    dlg.setAttribute('aria-busy','false');
+    updateButtons();
+  }
+}
+function api(op,params={}){
+  return request('editor',{op,kind:current&&index?kind(current):'profile',name:current&&index?keyName():'',...params});
+}
+function discard(){
+  return !dirty()||confirmAction('放弃修改','未保存的更改将丢失。');
+}
+function addNav(section,text){
+  const btn=el('button');
+  btn.dataset.key=section;
+  btn.append(el('i'),document.createTextNode(text));
+  btn.onclick=()=>job(async()=>{
+    if(current===section && ref) return;
+    if(ref && kind(section)==='profile' && kind(current)==='profile'){
+      current=section;
+      render();
+      changed();
+    }else{
+      if(!await discard()) return;
+      current=section;
+      await load();
+    }
+    btn.scrollIntoView({block:'nearest',inline:'nearest'});
+  });
+  nav.append(btn);
+}
+async function init(selected){
+  hint('正在读取自动化配置…');
+  index=await api('index');
+  picker.replaceChildren(...index.names.map(name=>new Option(name,name)));
+  picker.value=index.names.includes(selected)?selected:index.names.includes('Default')?'Default':(index.names[0]||'');
+  picker.dataset.previous=picker.value;
+  nav.replaceChildren(el('strong','','任务配置'));
+  for(const [key,label] of Object.entries(index.tasks)) addNav(key,label);
+  nav.append(el('strong','','全局设置'));
+  addNav('general','识别、重试与按键');
+  if(Object.keys(index.extensions).length) nav.append(el('strong','','助手扩展'));
+  for(const [key,ext] of Object.entries(index.extensions)) addNav(key,ext.label);
+  current=picker.value?'startGame':'general';
+  await load();
+}
+function assign(data){
+  ref=data;
+  draft=JSON.parse(JSON.stringify(data.values));
+  render();
+  hint(data.message||'已读取助手配置。','ok');
+}
+async function load(){
+  hint('正在读取…');
+  fields.replaceChildren();
+  ref=draft=null;
+  assign(await api('load'));
+}
+function inputFor(sec,f){
+  const value=draft[sec][f.key];
+  const label=el('label','form-row');
+  if(f.type==='tasks'){
+    const box=el('div','form-row wide');
+    const content=el('div');
+    box.append(el('span','caption',f.note),content);
+    renderTaskList(content,index.catalog,value,changed);
+    return box;
+  }
+  label.append(el('span','',f.label));
+  let input;
+  if(f.type==='select'){
+    input=el('select');
+    input.replaceChildren(...f.choices.map(([v,text],i)=>new Option(text,String(i))));
+    input.selectedIndex=f.choices.findIndex(([v])=>v===value);
+    if(input.selectedIndex<0){input.add(new Option('保持当前设置','-1',true,true));input.lastElementChild.disabled=true}
+    if(f.choices.some(([,text])=>String(text).length>20)) label.classList.add('wide');
+  }else if(f.type==='boolean'){
+    input=el('input');
+    input.type='checkbox';
+    input.checked=value;
+    label.classList.add('toggle','switch');
+  }else if(f.type==='textarea'){
+    input=el('textarea');
+    input.maxLength=4096;
+    input.value=value;
+    label.classList.add('wide');
+  }else{
+    input=el('input');
+    input.type=f.type==='integer'||f.type==='number'?'number':f.type==='private'?'password':'text';
+    input.autocomplete='off';
+    if(input.type==='number'){
+      input.min=f.min;input.max=f.max;input.required=true;
+      input.step=f.type==='integer'?1:'any';
+    }else input.maxLength=320;
+    input.value=value;
+  }
+  input.dataset.field=f.key;
+  input.setAttribute('aria-label',f.label);
+  input.oninput=()=>{
+    draft[sec][f.key]=f.type==='select'?f.choices[Number(input.value)][0]:
+      f.type==='boolean'?input.checked:input.type==='number'?input.valueAsNumber:input.value;
+    changed();
+  };
+  label.append(input);
+  if(f.note) label.append(el('span','caption',f.note));
+  return label;
+}
+function render(){
+  fields.replaceChildren();
+  const mode=kind(current);
+  if(mode==='extension'||mode==='general'){
+    fields.append(el('div','warn',mode==='general'?'全局设置对所有配置生效。云游戏模式保持开启。':
+      '扩展配置全局共享。启动时使用顶部所选的游戏配置。'+(current==='AccountSwitch'?'自动切号随启动游戏生效。':'')));
+  }else if(current==='missionAccomplished'){
+    fields.append(el('div','warn','系统级动作可能关闭服务或中断远程连接。Linux 容器不一定支持桌面版退出、睡眠、注销和关机。'));
+  }else if(current==='startGame'){
+    fields.append(el('div','warn','保存只修改所选配置。运行配置会依次执行启用的任务。运行此项仅执行当前类别，不受该类别总开关限制。'));
+  }
+  for(const group of ref.groups){
+    if(mode==='profile'&&group.section!==current)continue;
+    const card=el('section','card');
+    const content=el('div','option-grid');
+    for(const f of group.fields){
+      if(Object.hasOwn(draft[group.section],f.key)) content.append(inputFor(group.section,f));
+    }
+    card.append(el('h3','',group.label),content);
+    fields.append(card);
+  }
+  fields.scrollTop=0;
+}
+
+function open(){
+  if(dlg.open)return;
+  ref=draft=index=current=null;
+  fields.replaceChildren();
+  nav.replaceChildren();
+  dlg.showModal();
+  job(()=>init($('names').selectedOptions[0]?.textContent));
+}
+function close(){
+  if(!busy) job(async()=>{if(await discard()){dlg.close();configs();}});
+}
+dlg.oncancel=e=>{e.preventDefault();close()};
+$('closeEditor').onclick=close;
+$('editTasks').onclick=$('editSelected').onclick=open;
+$('reloadProfile').onclick=()=>job(async()=>{
+  if(!await discard())return;
+  if(!index||!current)await init();
+  else await load();
+});
+picker.onchange=()=>job(async()=>{
+  if(!await discard()){picker.value=picker.dataset.previous;return}
+  picker.dataset.previous=picker.value;
+  if(kind(current)!=='profile')current='startGame';
+  await load();
+});
+function promptName(remove){
+  const dialog=$('nameDialog');
+  $('nameTitle').textContent=remove?'从配置列表移除':'新建游戏配置';
+  $('nameHelp').textContent=remove?'SRA 会从运行列表移除此项，磁盘文件仍会保留。请输入完整配置名「'+picker.value+'」确认。':'默认使用扫码登录。请使用新名称，重复使用已移除的配置名会重新关联之前的数据。';
+  $('profileName').value='';
+  $('nameSubmit').textContent=remove?'确认移除':'新建';
+  $('nameSubmit').className=remove?'danger':'primary';
+  $('nameForm').onsubmit=e=>{e.preventDefault();dialog.close('submit')};
+  $('cancelName').onclick=()=>dialog.close('cancel');
+  dialog.returnValue='';
+  dialog.showModal();
+  $('profileName').focus();
+  return new Promise(resolve=>dialog.onclose=()=>resolve(dialog.returnValue==='submit'?$('profileName').value.trim():''));
+}
+$('newProfile').onclick=()=>job(async()=>{
+  if(!await discard())return;
+  const name=await promptName(false);
+  if(!name)return;
+  await api('create',{name,kind:'profile',confirm:true});
+  await init(name);
+  hint('已新建配置。','ok');
+});
+$('removeProfile').onclick=()=>job(async()=>{
+  if(!await discard())return;
+  if(!ref)return;
+  const typed=await promptName(true);
+  if(!typed)return;
+  if(typed!==picker.value)throw Error('配置名不匹配，未删除。');
+  await api('delete',{confirm:true,typed,revision:ref.revision});
+  await init('Default');
+  hint('已从列表移除。','ok');
+});
+function warnings(section=''){
+  const p=draft.trailblazePower, r=draft.receiveRewards, e=draft.missionAccomplished;
+  if(!p)return [];
+  const lines=[];
+  if(section==='trailblazePower'||(!section&&p.enabled)){
+    lines.push('将消耗开拓力。饰品提取还可能使用沉浸器。');
+    if(p['replenish.enabled'])lines.push('允许用'+['后备开拓力','燃料','星琼'][p['replenish.way']]+'补充，最多 '+p['replenish.times']+' 次。');
+  }
+  if((section==='receiveRewards'||(!section&&r.enabled))&&r['rewards.dailyTraining'])lines.push('每日实训可能自动合成材料或强化遗器。');
+  if(section==='missionAccomplished'||(!section&&e.enabled)){
+    const actions=ref.groups.filter(g=>g.section==='missionAccomplished').flatMap(g=>g.fields).filter(f=>f.key!=='enabled'&&e[f.key]).map(f=>f.label);
+    if(actions.length)lines.push('完成后将执行 '+actions.join('、')+'。');
+  }
+  return lines;
+}
+$('saveProfile').onclick=()=>job(async()=>{
+  if(!dirty())return;
+  const bad=fields.querySelector(':invalid');
+  if(bad){hint('请检查输入范围。','error');return}
+  const changes=diff();
+  const details=warnings();
+  if(kind(current)==='general') details.push('这些设置将作用于所有游戏配置。');
+  if(kind(current)==='extension') details.push('扩展设置会对全部配置生效。');
+  if(!await confirmAction('保存修改',['保存不会启动任务。',...details].join('\n')))return;
+  hint('正在保存并核对…');
+  assign(await api('save',{changes,revision:ref.revision,confirm:true}));
+});
+async function run(single){
+  if(dirty())return;
+  const extension=kind(current)==='extension';
+  const label=extension?index.extensions[current].label:single?index.tasks[current]:'全部启用项';
+  const info=['游戏配置「'+picker.value+'」 · '+label,...warnings(single?current:'')];
+  if(single)info.push('将单独运行此项，即使总开关当前关闭。');
+  if(extension)info.push('将使用此扩展已保存的设置操作当前游戏。');
+  if(!await confirmAction('运行',info.join('\n')))return;
+  const result=await api('run',{confirm:true,single:single?current:'',profile:picker.value,revision:ref.revision});
+  hint(result.message,'ok');
+  setTimeout(statusCheck,500);
+}
+$('runSection').onclick=()=>job(()=>run(true));
+$('runProfile').onclick=()=>job(()=>run(false));
+$('stopExtension').onclick=()=>job(async()=>{
+  if(!await confirmAction('停止扩展',index.extensions[current].label))return;
+  const result=await api('stop',{confirm:true});
+  hint(result.message,'ok');
+});
+window.addEventListener('beforeunload',event=>{
+  if(dlg.open&&dirty()){event.preventDefault();event.returnValue=''}
+});
+})();
+</script>

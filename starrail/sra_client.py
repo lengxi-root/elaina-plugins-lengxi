@@ -38,11 +38,14 @@ def _token():
     return token
 
 
-async def _request(client, route, payload=None):
-    method = 'GET' if payload is None else 'POST'
+async def _request(client, route, payload=None, *, method=None):
+    if method is None:
+        method = 'GET' if payload is None else 'POST'
     async with client.request(method, _BASE + route, json=payload, allow_redirects=False) as response:
         if response.status in (401, 403):
             raise SRAError('SRA 认证失败，请核对访问令牌。')
+        if response.status == 409 and route.startswith('/configs/'):
+            raise SRAError('配置名已存在，请刷新列表后重试。')
         if response.status == 409:
             raise SRAError('已有任务在运行，请先查看「星铁状态」。')
         if response.status == 429:
