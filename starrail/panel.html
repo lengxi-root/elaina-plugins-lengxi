@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>星铁自动化</title>
+<style>
+:root{color-scheme:light;--bg:#f8f9fa;--text:#1a1a2e;--text2:#4a4a6a;--muted:#70718d;--border:#e6e7ed;--accent:#5865f2;--light:#eff1ff;--teal:#208573;--danger:#c93d50}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--text);font-variant-numeric:tabular-nums}
+main{max-width:1430px;margin:auto;padding:18px;display:grid;gap:14px}
+h1,h2,p,pre{margin:0}
+h1{font-size:21px;letter-spacing:.3px}h2{font-size:15px;font-weight:650}
+button,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
+button,select{border-radius:8px;border:1px solid var(--border);background:white;min-height:35px;padding:6px 13px;font-size:13px;font-weight:500}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .15s,border-color .15s,color .15s;white-space:nowrap}
+button,select,label,input[type=checkbox],input[type=radio]{cursor:pointer}
+button:hover:not(:disabled),select:hover{border-color:#bcc2ff;color:var(--accent);background:#f8f9ff}
+button:active:not(:disabled){transform:translateY(1px)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #b6bcfc;outline-offset:2px}
+[hidden]{display:none!important}
+.primary{color:white;background:var(--accent);border-color:var(--accent)}
+.primary:hover:not(:disabled){background:#4752c4;color:white}
+.soft{background:var(--light);border-color:transparent;color:#4653d5}
+.danger{color:var(--danger);border-color:#ffe0e2;background:#fff6f7}
+.danger:hover:not(:disabled){border-color:#e7717d;color:var(--danger);background:#fff}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;flex:none}
+.row,.between,.caption,.actions{display:flex;align-items:center;gap:9px;min-width:0}
+.between{justify-content:space-between}.actions{flex-wrap:wrap;gap:7px}
+.top{padding:2px 2px 4px;flex-wrap:wrap;gap:13px}
+.caption{color:var(--muted);font-size:12px;line-height:1.6}
+.brand,.icon{background:var(--light);color:var(--accent);display:grid;place-items:center;border-radius:9px;width:31px;height:31px;flex:none}
+.brand{color:white;background:var(--accent);width:44px;height:44px;border-radius:13px}
+.brand svg{width:29px;height:29px}
+.icon.teal{color:var(--teal);background:#e7f7f4}
+.status{color:var(--muted);border-radius:7px;background:#f0f1f3;padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:7px}
+.status:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+.status.ok{color:var(--teal);background:#e9f6f2}.status.bad{color:var(--danger);background:#ffecee}
+.layout{display:grid;grid-template-columns:minmax(0,1.74fr) minmax(318px,1fr);gap:14px;align-items:stretch}
+.card,dialog{min-width:0;border:1px solid var(--border);border-radius:14px;background:white;box-shadow:0 2px 5px #10182805}
+.card{padding:17px 18px}.stack{display:grid;min-width:0;gap:14px}
+.heading{margin-bottom:14px;flex-wrap:wrap}
+.screen{width:100%;aspect-ratio:16/9;position:relative;border-radius:10px;background:#f2f4fb;overflow:hidden;display:grid;place-items:center}
+.screen img{display:block;width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+.screen img.live{cursor:crosshair;box-shadow:inset 0 0 0 3px var(--accent)}
+.empty{color:var(--muted);text-align:center;font-size:13px;padding:16px}.empty svg{height:35px;width:35px;display:block;margin:0 auto 10px;color:#9ba0c2}
+.switch{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--text2)}
+.switch input{appearance:none;width:31px;height:18px;border-radius:10px;background:#cfd2de;margin:0;padding:3px;transition:background .18s;flex:none}
+.switch input:before{display:block;content:"";width:12px;height:12px;border-radius:50%;background:white;transition:transform .18s}
+.switch input:checked{background:var(--accent)}.switch input:checked:before{transform:translateX(13px)}
+.switch input:disabled{opacity:.45;cursor:default}
+.screen-foot{margin:12px 0 15px;flex-wrap:wrap}
+.keys{border-top:1px solid var(--border);padding-top:13px;display:flex;gap:5px;flex-wrap:wrap}
+.keys button{min-width:32px;min-height:30px;padding:3px 8px;flex:1;font-size:12px;color:var(--text2);background:#fafbfc}
+.field{display:grid;gap:8px;min-width:0;font-size:13px;color:var(--text2);margin:16px 0}
+.tabs{display:flex;gap:3px;background:#f1f2f6;padding:4px;border-radius:9px}
+.tabs label{flex:1;position:relative}.tabs input{position:absolute;opacity:0}
+.tabs span{display:block;padding:6px;text-align:center;border-radius:6px;white-space:nowrap;font-size:13px}
+.tabs input:checked+span{color:var(--accent);background:white;box-shadow:0 1px 4px #10182813;font-weight:600}
+.tabs input:focus-visible+span{outline:2px solid var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:13px 0}
+.grid button{min-height:40px}.flex{flex:1;min-width:0}
+.stack>.card{display:flex;flex-direction:column}
+.stack .card>.between:last-child{margin-top:auto}
+.line{height:1px;background:var(--border);margin:17px 0}
+select{min-width:0;max-width:100%;text-overflow:ellipsis}
+.flat{border:none;background:transparent;min-height:30px;color:var(--muted);padding:4px 7px}
+.logtabs{display:flex;gap:18px}.logtabs button{padding:6px 0 10px;border:0;border-bottom:2px solid transparent;border-radius:0;font-weight:600;font-size:14px;background:transparent;color:var(--muted)}
+.logtabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+pre{border-top:1px solid var(--border);font:13px/2 "Cascadia Mono",Consolas,"Microsoft YaHei",monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text2);padding:10px 0 0;max-height:260px;overflow:auto}
+dialog{color:var(--text);width:min(410px,92vw);padding:21px 23px;box-shadow:0 14px 60px #23284b26}
+dialog::backdrop{background:#1a1a2e4a}
+dialog h2{font-size:17px}dialog p{font-size:14px;color:var(--text2);margin:14px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+dialog .buttons{justify-content:flex-end;margin-top:20px}
+.pref{display:flex;align-items:center;justify-content:space-between;margin:16px 0;gap:12px;color:var(--text2);font-size:13px}
+#qr{width:230px;max-width:100%;display:block;margin:18px auto;image-rendering:pixelated}
+#toast{position:fixed;z-index:20;bottom:20px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;border:1px solid #cfebe5;background:#f1fbf7;box-shadow:0 4px 18px #10182814;padding:11px 17px;color:#156b5c;border-radius:10px;font-size:13px}
+#toast.error,.error{color:var(--danger)}#toast.error{border-color:#f7c8d0;background:#fff3f4}
+@media(max-width:850px){main{padding:12px}.layout{grid-template-columns:1fr}.card{padding:15px}.stack{gap:12px}.layout,main{gap:12px}}
+@media(max-width:520px){main{padding:8px}.card{padding:13px}.heading{margin-bottom:12px}.top{gap:10px}.top .actions{width:100%}.top .status{margin-right:auto}.top button{padding:5px 9px}.actions{gap:5px}button{padding:6px 10px}.keys button{flex:1 1 10%}.caption{font-size:11.5px}.brand{width:38px;height:38px}.screen-foot{gap:8px}.switch{font-size:12px}h1{font-size:19px}h2{font-size:14px}}
+</style>
+</head>
+<body>
+<svg hidden aria-hidden="true">
+  <symbol id="planet" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12C-6 25 29 7 21 6.3L18 7M17 3v4m-2-2h4"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.4"/><path d="M12 17v4m-5 0h10"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 10-13h-8z"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+  <symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M3 12h18"/></symbol>
+  <symbol id="gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8M12 21V8c-9 1-8-10-2-4l2 4 2-4c6-6 7 5-2 4"/></symbol>
+  <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M9 15l2 2 4-4"/></symbol>
+</svg>
+<main>
+  <header class="between top">
+    <div class="row"><span class="brand"><svg><use href="#planet"/></svg></span><div><h1>星铁自动化</h1><p class="caption">云星铁 · Star Rail Assistant</p></div></div>
+    <div class="actions"><span class="status" id="status">连接中</span>
+      <button id="reload"><svg><use href="#refresh"/></svg>刷新</button>
+      <button id="openSettings" disabled><svg><use href="#sliders"/></svg>设置</button>
+    </div>
+  </header>
+  <div class="layout">
+    <section class="card">
+      <div class="between heading"><div class="row"><span class="icon"><svg><use href="#monitor"/></svg></span><h2>游戏画面</h2></div>
+        <div class="actions"><button id="login"><svg><use href="#scan"/></svg>登录码</button><button class="soft" data-action="启动"><svg><use href="#play"/></svg>启动游戏</button></div>
+      </div>
+      <div class="screen">
+        <div class="empty" id="empty"><svg><use href="#monitor"/></svg><span id="noScreen">正在获取云游戏画面…</span></div>
+        <img id="game" alt="当前云星铁截图" hidden draggable="false">
+      </div>
+      <div class="between screen-foot">
+        <div class="row"><label class="switch"><input type="checkbox" id="control" disabled>点击操作</label><span class="caption" id="position"></span></div>
+        <div class="row"><span id="updated" class="caption"></span><button class="flat" id="snap"><svg><use href="#refresh"/></svg>更新画面</button></div>
+      </div>
+      <div class="keys" id="keys" aria-label="发送按键"></div>
+    </section>
+    <div class="stack">
+      <section class="card">
+        <div class="between"><div class="row"><span class="icon teal"><svg><use href="#bolt"/></svg></span><h2>自动化任务</h2></div>
+          <button class="flat" id="details">副本说明</button>
+        </div>
+        <div class="field">拟造花萼（金）<div class="tabs" id="targets">
+          <label><input type="radio" name="target" value="信用点" checked><span>信用点</span></label>
+          <label><input type="radio" name="target" value="经验书"><span>经验书</span></label>
+          <label><input type="radio" name="target" value="光锥经验"><span>光锥经验</span></label>
+        </div></div>
+        <div class="grid">
+          <button class="primary" data-action="自动清体力"><svg><use href="#bolt"/></svg>自动清体力</button>
+          <button data-action="刷一次">刷一次</button>
+          <button data-action="领取奖励"><svg><use href="#gift"/></svg>领取奖励</button>
+          <button data-action="清日常"><svg><use href="#calendar"/></svg>清日常</button>
+        </div>
+        <p class="caption">在游戏主界面执行，每次消耗 10 点开拓力，不补充体力。</p>
+        <div class="line"></div>
+        <div class="between"><h2>已保存的配置</h2><button class="flat" id="getConfigs" aria-label="刷新配置列表"><svg><use href="#refresh"/></svg></button></div>
+        <div class="row" style="margin:10px 0"><select class="flex" id="names" aria-label="选择配置"></select><button data-action="运行" id="run" disabled>运行配置</button></div>
+        <p class="caption">按助手中保存的原始设置执行。</p>
+        <div class="line"></div>
+        <div class="between"><span class="caption">停止任务后游戏仍可能在线</span><button class="danger" data-action="停止"><svg><use href="#stop"/></svg>停止任务</button></div>
+      </section>
+    </div>
+  </div>
+  <section class="card">
+    <div class="between"><div class="logtabs"><button aria-pressed="true" data-log="活动记录">活动记录</button><button aria-pressed="false" data-log="任务日志">任务日志</button></div>
+      <button class="flat" id="getLog" aria-label="刷新记录"><svg><use href="#refresh"/></svg></button>
+    </div>
+    <pre id="records">正在读取记录…</pre>
+  </section>
+</main>
+<dialog id="preferences">
+  <form id="settingsForm">
+    <h2>自动化设置</h2>
+    <label class="pref">默认材料<select id="target"><option>信用点</option><option>经验书</option><option>光锥经验</option></select></label>
+    <label class="pref">画面自动刷新<select id="refresh"><option value="0">手动刷新</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="30">30 秒</option></select></label>
+    <div class="line"></div>
+    <label class="pref switch">允许主人群聊操作<input type="checkbox" id="group_control"></label>
+    <label class="pref switch">允许主人发送群聊截图<input type="checkbox" id="group_screenshot"></label>
+    <label class="pref switch">QQ 使用图片菜单<input type="checkbox" id="menu_image"></label>
+    <p class="caption">设置对绑定的机器人共同生效。群聊截图可能包含 UID。登录码与任务日志仅可通过主人私聊或管理面板查看。</p>
+    <span id="saveError" class="error" role="alert"></span>
+    <div class="row buttons"><button type="button" data-close>取消</button><button class="primary" id="save">保存设置</button></div>
+  </form>
+</dialog>
+<dialog id="confirmBox"><h2 id="question"></h2><p id="warning"></p><div class="row buttons"><button data-close>取消</button><button class="primary" id="agree">确认执行</button></div></dialog>
+<dialog id="info"><h2 id="infoTitle"></h2><img id="qr" alt="云星铁登录码" hidden><p id="infoBody"></p><div class="row buttons"><button data-close>关闭</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const all = css => [...document.querySelectorAll(css)];
+const endpoint = new URL('../ext/starrail/', location.href);
+let settings, logMode='活动记录', timer, toastTimer, queue=Promise.resolve(), sending=false, capturing=false;
+
+function notify(text, error=false) {
+  clearTimeout(toastTimer);
+  $('toast').textContent=text;
+  $('toast').classList.toggle('error',error);
+  $('toast').hidden=false;
+  toastTimer=setTimeout(()=> $('toast').hidden=true,error?6000:3300);
+}
+
+async function request(route, data) {
+  const options={cache:'no-store', credentials:'same-origin', signal:AbortSignal.timeout(35000)};
+  if(data) Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const response=await fetch(new URL(route,endpoint),options);
+  if(response.status===401 || response.status===403) throw Error('请重新登录管理面板。');
+  if(response.ok && response.headers.get('Content-Type')?.startsWith('image/')) return response.blob();
+  const result=await response.json();
+  if(!response.ok || !result.success) throw Error(result.message || '请求失败，请重试。');
+  return result;
+}
+
+// 同一游戏实例按顺序接收操作。网络超时后不自动重发操作。
+function action(command,arg='') {
+  const pending=queue.then(()=>request('action',{command,arg}));
+  queue=pending.catch(()=>{});
+  return pending;
+}
+
+function clearImage(image) {
+  if(image.src.startsWith('blob:')) URL.revokeObjectURL(image.src);
+  image.removeAttribute('src');
+  image.hidden=true;
+}
+function showImage(image,blob) {
+  clearImage(image);
+  image.src=URL.createObjectURL(blob);
+  image.hidden=false;
+}
+function controlMode() {
+  $('game').classList.toggle('live',$('control').checked);
+  $('position').textContent=$('control').checked?'可点击画面':'';
+}
+function resetScreen(text) {
+  clearImage($('game'));
+  $('control').checked=false;
+  $('control').disabled=true;
+  controlMode();
+  $('updated').textContent='';
+  $('empty').hidden=false;
+  $('noScreen').textContent=text;
+}
+async function capture() {
+  if(capturing || document.hidden) return;
+  capturing=true;
+  $('snap').disabled=true;
+  try {
+    const blob=await action('截图');
+    if(!(blob instanceof Blob)) throw Error('暂无画面，请先启动游戏。');
+    showImage($('game'),blob);
+    $('empty').hidden=true;
+    $('control').disabled=false;
+    $('updated').textContent=new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  } catch(e) { resetScreen(e.message); }
+  finally { $('snap').disabled=false; capturing=false; }
+}
+async function statusCheck() {
+  $('status').removeAttribute('title');
+  try {
+    const {message}=await action('状态');
+    $('status').className=message.includes('失败')?'status bad':'status ok';
+    $('status').textContent=message.split('。')[0];
+  } catch(e) {
+    $('status').className='status bad';
+    $('status').textContent='连接异常';
+    $('status').title=e.message;
+    notify(e.message,true);
+  }
+}
+async function configs() {
+  const select=$('names'), previous=select.value;
+  $('run').disabled=true;
+  try {
+    const {message}=await action('配置列表');
+    const entries=message.split('\n').slice(1).map(row=>row.match(/^(\d+)\. (.+)$/)).filter(Boolean);
+    select.replaceChildren(...entries.map(m=>new Option(m[2],m[1])));
+    if(entries.length>1) select.add(new Option('全部配置','all'));
+    if([...select.options].some(opt=>opt.value===previous)) select.value=previous;
+    $('run').disabled=!select.options.length;
+  } catch(e) { select.replaceChildren(new Option('配置不可用','')); notify(e.message,true); }
+}
+async function logs() {
+  const mode=logMode;
+  try {
+    const {message}=await action(mode,'12');
+    if(mode===logMode) $('records').textContent=message;
+  } catch(e) { $('records').textContent=e.message; }
+}
+function update() {
+  statusCheck(); capture(); configs(); logs();
+}
+function apply(data) {
+  settings=data.settings;
+  all('input[name=target]').forEach(r=>r.checked=r.value===settings.target);
+  $('openSettings').disabled=false;
+  clearInterval(timer);
+  if(settings.refresh) timer=setInterval(()=>{
+    if(!document.hidden && !sending && !capturing && !$('control').checked && !document.querySelector('dialog[open]')) {
+      capture(); statusCheck();
+    }
+  },settings.refresh*1000);
+}
+$('openSettings').onclick=()=>{
+  for(const [key,value] of Object.entries(settings)) {
+    if(typeof value==='boolean') $(key).checked=value;
+    else $(key).value=value;
+  }
+  $('group_control').onchange();
+  $('saveError').textContent='';
+  $('preferences').showModal();
+};
+$('group_control').onchange=()=> $('group_screenshot').disabled=!$('group_control').checked;
+$('settingsForm').onsubmit=async event=>{
+  event.preventDefault();
+  $('save').disabled=true;
+  const data={target:$('target').value, refresh:Number($('refresh').value)};
+  for(const key of ['group_control','group_screenshot','menu_image']) data[key]=$(key).checked;
+  try {
+    apply(await request('settings',data));
+    $('preferences').close();
+    notify('设置已保存，QQ 指令与面板已同步。');
+  } catch(e) { $('saveError').textContent=e.message; }
+  finally { $('save').disabled=false; }
+};
+all('[data-close]').forEach(btn=>btn.onclick=()=>btn.closest('dialog').close('cancel'));
+$('agree').onclick=()=>$('confirmBox').close('ok');
+function confirmAction(name,detail) {
+  const dialog=$('confirmBox');
+  $('question').textContent='确认'+name+'？';
+  $('warning').textContent=detail;
+  dialog.returnValue='';
+  dialog.showModal();
+  return new Promise(resolve=>dialog.onclose=()=>resolve(dialog.returnValue==='ok'));
+}
+async function operate(command,arg='') {
+  if(sending) return;
+  sending=true;
+  try {
+    const {message}=await action(command,arg);
+    notify(message);
+    if(command==='按键'||command==='点击') setTimeout(capture,550);
+    else { setTimeout(statusCheck,650); logs(); }
+  } catch(e) { notify(e.message,true); }
+  finally { sending=false; }
+}
+all('[data-action]').forEach(button=>button.onclick=async()=>{
+  if(sending) return;
+  const command=button.dataset.action;
+  const target=document.querySelector('input[name=target]:checked').value;
+  const warnings={
+    '自动清体力':'使用当前开拓力刷取'+target+'，直到体力不足。不会补充体力。',
+    '刷一次':'消耗 10 点开拓力，挑战一次'+target+'副本。',
+    '清日常':'先用当前开拓力刷取'+target+'，再领取奖励。不会补充体力。',
+    '领取奖励':'领取漫游签证、派遣、邮件、无名勋礼和巡星之礼奖励。',
+    '运行':'将按「'+$('names').selectedOptions[0]?.textContent+'」保存的设置执行，可能包含补充体力等操作。'
+  };
+  if(warnings[command] && !await confirmAction(command,warnings[command])) return;
+  const arg=command==='运行'?$('names').value:['自动清体力','刷一次','清日常'].includes(command)?target:'';
+  await operate(command,arg);
+});
+function coords(e) {
+  const box=$('game').getBoundingClientRect();
+  const x=Math.min(1279,Math.max(0,Math.floor((e.clientX-box.left)*1280/box.width)));
+  const y=Math.min(719,Math.max(0,Math.floor((e.clientY-box.top)*720/box.height)));
+  return x+' '+y;
+}
+$('game').onerror=()=>resetScreen('画面加载失败，请刷新。');
+$('game').onmousemove=e=>{ if($('control').checked) $('position').textContent=coords(e); };
+$('game').onclick=e=>{
+  if(!$('control').checked) { notify('请先打开「点击操作」。'); return; }
+  if(!capturing && !sending) operate('点击',coords(e));
+};
+$('control').onchange=controlMode;
+for(const key of 'W A S D F M V 1 2 3 4 Esc Enter Space'.split(' ')) {
+  const button=document.createElement('button');
+  button.textContent=key;
+  button.onclick=()=>operate('按键',key);
+  $('keys').append(button);
+}
+$('info').onclose=()=>clearImage($('qr'));
+$('details').onclick=async()=>{
+  try {
+    $('infoTitle').textContent='副本与奖励';
+    $('infoBody').textContent=(await action('副本列表')).message;
+    $('info').showModal();
+  } catch(e) { notify(e.message,true); }
+};
+$('login').onclick=async()=>{
+  try {
+    const image=await action('登录码');
+    $('infoTitle').textContent='云星铁登录码';
+    $('infoBody').textContent='请用自己的账号扫码，登录后关闭此窗口并刷新画面。';
+    showImage($('qr'),image);
+    $('info').showModal();
+  } catch(e) { notify(e.message,true); }
+};
+all('[data-log]').forEach(btn=>btn.onclick=()=>{
+  logMode=btn.dataset.log;
+  all('[data-log]').forEach(other=>other.setAttribute('aria-pressed',String(other===btn)));
+  logs();
+});
+$('reload').onclick=update;
+$('snap').onclick=capture;
+$('getConfigs').onclick=configs;
+$('getLog').onclick=logs;
+window.addEventListener('pagehide',()=>{clearInterval(timer);clearImage($('game'));clearImage($('qr'));});
+request('settings').then(apply).catch(e=>notify(e.message,true));
+update();
+</script>
+</body>
+</html>
