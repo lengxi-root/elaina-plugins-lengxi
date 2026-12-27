@@ -123,7 +123,7 @@ class DirectReply:
         return await check(answer)
 
     async def send(self, answer: str) -> None:
-        """本地资料、工具结果和需要全文审核的答复只在完成后投递。"""
+        """工具结果和需要全文审核的答复只在完成后投递。"""
         options: dict = {}
         if self.config.get("moderation_enabled"):
             if self._reviewed_prompts:

@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import os
 import random
-import re
 import time
 import weakref
 from collections import deque
@@ -24,7 +23,7 @@ __plugin_meta__ = {
     "name": "AI 聊天陪伴",
     "author": "ElainaBot",
     "description": "支持多人格、人物集、中央 LLM、情境化语音、风格学习、好感度与主动消息的 Web 面板",
-    "version": "2.7.3",
+    "version": "2.7.4",
     "github": "https://github.com/lengxi-plugins/elaina",
     "license": "MIT",
 }
@@ -213,32 +212,6 @@ async def _gentle_blocked_response(
     return await central.gentle_safety_reply(current, personality, context, source)
 
 
-def _profile_answer(personality: dict, text: str, history: list[dict]) -> str:
-    """只匹配管理员维护的完整资料问题。复合问题、追问和额外要求交给模型。"""
-    entries = personality.get("profile_answers")
-    if not entries:
-        return ""
-    query = text.strip()
-    name = str(personality.get("name") or "").strip()
-    if name and query.startswith(name):
-        query = query[len(name):].lstrip(" ，,、")
-    query = re.sub(r"^(?:请问一下|请问|我想知道)[，, ]*", "", query)
-    query = query.rstrip(" ?？。!！~～")
-    if not query:
-        return ""
-    for entry in entries.splitlines():
-        questions, _, replies = entry.partition("=")
-        if not any(query == question.strip() for question in questions.split("|")):
-            continue
-        recent = {msg["content"] for msg in history[-12:] if msg["role"] == "assistant"}
-        choices = [
-            part.strip() for part in replies.split("|")
-            if part.strip() and part.strip() not in recent
-        ]
-        return random.choice(choices) if choices else ""
-    return ""
-
-
 async def reply_for_event(
     event, text: str, current: dict | None = None, *, delivery: direct.DirectReply | None = None
 ) -> str:
@@ -327,10 +300,8 @@ async def reply_for_event(
                 )
 
             ready = time.monotonic()
-            reply = "" if urls or quote else _profile_answer(personality, text, history)
             try:
-                if not reply:
-                    reply = await generate(messages, summary)
+                reply = await generate(messages, summary)
             except Exception as error:
                 # 已有工具执行时重试可能重复发送语音、图片或执行外部操作。
                 if (

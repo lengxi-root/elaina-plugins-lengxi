@@ -7,12 +7,20 @@ import re
 
 _BACKGROUND_QUERY = re.compile(
     r"人物集|人物关系|世界观|身世|出身|故乡|往事|角色设定|人物背景|什么关系|"
-    r"你是谁|你来自|你.{0,10}(?:故事|过去|背景|经历|过往|冒险|旅途|旅行|去过|"
-    r"到过|见过|遇到过|认识|师父|师傅|老师|徒弟|家人|父母|朋友|家乡|"
-    r"身高|多高|星座|外貌|长什么样|发色|瞳色|过敏|爱好|喜好|擅长什么)|"
-    r"怎么认识|旅行经历|冒险经历|师父是谁|老师是谁|"
+    r"详细地?介绍(?:一?下)?(?:你|自己)|你是谁.{0,5}(?:详细|展开)|"
+    r"你.{0,10}(?:故事|过去|背景|经历|过往|冒险|旅途|旅行|去过|"
+    r"到过|见过|遇到过|认识(?!你)|师父|师傅|老师|徒弟|家人|父母|朋友|"
+    r"(?:为什么|什么时候|怎么)(?:想|要)?(?:当|成为|骑)|横坐|跨坐)|"
+    r"怎么认识|谁教你|旅行经历|冒险经历|师父是谁|老师是谁|"
     r"\b(?:backstory|your past|your travels|your family|your teacher)\b",
     re.IGNORECASE,
+)
+# 单问“你是谁”靠人格本身回答。具体个人资料可直接预取本人的条目。
+_PERSONAL_FACT = re.compile(
+    r"你(?:今年|现在|的|是)?(?:几岁|多大(?=了|[呢呀啊?？]|$)|"
+    r"年龄|来自|家乡|故乡|老家|出生|哪[里儿]人|从哪[里儿]?来)|"
+    r"你.{0,8}(?:身高|多高|星座|外貌|长什么样|发色|瞳色|(?:头发|眼睛).{0,5}颜色|"
+    r"过敏|爱好|喜好|擅长什么|(?:喜欢|讨厌|爱)(?:吃什么|吃啥|.{0,3}食物))"
 )
 _BIRTHDAY_QUESTION = re.compile(
     r"你.{0,8}生日(?!快乐|礼物|派对)|生日.{0,6}(?:哪天|几月|几号|什么时候)"
@@ -76,8 +84,8 @@ def related_context(config: dict, personality: dict, query: str) -> str:
         and person["name"] != persona
         and _matches(person["name"], text)
     ]
-    if not subjects and re.search(
-        r"你.{0,8}(?:星座|身高|多高|发色|瞳色|过敏|外貌|长什么样|生日)", text
+    if not subjects and (
+        _PERSONAL_FACT.search(text) or _BIRTHDAY_QUESTION.search(text)
     ):
         subjects = [person for person in people if person.get("name") == persona]
     if not subjects or len(subjects) > 3:
@@ -108,7 +116,9 @@ def tools(
     rows = _rows(config, personality)
     if not rows:
         return []
-    if query is not None and not _BACKGROUND_QUERY.search(query):
+    if query is not None and not (
+        _BACKGROUND_QUERY.search(query) or _PERSONAL_FACT.search(query)
+    ):
         persona = personality or {}
         missing_birthday = _BIRTHDAY_QUESTION.search(
             query

@@ -25,6 +25,24 @@ _BIRTH_DATE = re.compile(
     r"生日(?:是|在|定在|到底是)?\s*(?:几月(?:几[号日])?|几号|哪天|哪一天|日期)|"
     r"(?:几月(?:几[号日])?|几号|哪天|哪一天)(?:是你的?|过)生日"
 )
+_GREETING = re.compile(
+    r"(?:早|早安|早上好|上午好|中午好|午安|下午好|晚上好|晚安)[呀啊哇哦啦嘛~～!！。?？…\s]*"
+)
+
+
+def greeting_context(text: str, name: str, timestamp: str | None) -> str:
+    """只给时段问候补充当时的时间，不触发报时工具或指定答法。"""
+    greeting = text.strip().removeprefix(name).lstrip(" ，,、")
+    if not _GREETING.fullmatch(greeting):
+        return ""
+    try:
+        moment = datetime.fromisoformat(timestamp) if timestamp else datetime.now()
+    except (TypeError, ValueError):
+        moment = datetime.now()
+    return (
+        f"这边收到问候时是 {moment:%H:%M}。问候和时段明显对不上时，可以顺口打趣。"
+        "不必报时、纠正对方或假定对方刚起床。"
+    )
 
 
 def should_offer(text: str) -> bool:

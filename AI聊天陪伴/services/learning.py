@@ -75,7 +75,11 @@ def enqueue_exchange(
     if len(_LAST_REFLECT) > 2048:
         _LAST_REFLECT.pop(next(iter(_LAST_REFLECT)), None)
     buffer = _PAIR_BUFFER.setdefault(scope, deque(maxlen=4))
-    if buffer and buffer[-1].get("_revision") != memory_revision:
+    # 同一会话能切换人格，旧人格的几轮对话不能归到新人格名下。
+    if buffer and (
+        buffer[-1]["_revision"] != memory_revision
+        or buffer[-1]["_personality"] != personality_id
+    ):
         buffer.clear()
         _ROUND_COUNTERS.pop(scope, None)
     buffer.append(
@@ -83,6 +87,7 @@ def enqueue_exchange(
             "user": str(user_text or "")[:600],
             "bot": str(bot_text or "")[:600],
             "_revision": memory_revision,
+            "_personality": personality_id,
         }
     )
     counter = _ROUND_COUNTERS.get(scope, 0) + 1
@@ -195,11 +200,12 @@ _REFLECTION_PROMPT = (
     "输出一个 JSON 对象，用于长期关系维护。只输出 JSON 本体，不要 Markdown 代码块或解释。"
     "字段要求："
     "affinity_delta：-5 到 5 的数字，这轮互动后好感度该怎么变（愉快加分，冲突减分，平淡为 0）；"
-    "mood：从 开心、兴奋、平静、好奇、害羞、无奈、低落、生气 中选一个机器人当前应有的心情；"
+    "mood：从 开心、兴奋、平静、好奇、害羞、无奈、低落、生气 中选一个。"
+    "没发生足以改变心情的事就延续原有心情，缺省为平静。"
     "mood_note：不超过 20 字的心情原因，可为空字符串；"
     "portrait：更新后的用户画像（60 字以内：性格、说话习惯、兴趣偏好），信息不足时输出空字符串；"
     "style_candidates：数组，仅提取用户明确喜欢或纠正过的表达方式，"
-    "不要仅因机器人自己使用过就当成值得学习的风格。每项 "
+    "忽略临时扮演、单次格式要求和更换人格的请求，不要仅因机器人自己使用过就当成值得学习的风格。每项 "
     '{"pattern": "模式描述", "example": "原句", "evidence": "用户原话"}，最多 3 项；'
     "memories：数组，仅记用户明确说过的事实或偏好，每项 "
     '{"content": "事实", "evidence": "支持该事实的用户原话"}，最多 3 项。'
@@ -565,7 +571,7 @@ def injection_blocks(
                 line = f"- {row['rule']}"
                 lines.append(line)
             style_block = (
-                "表达风格参考：\n"
+                "与当前人格相符时可采用的表达偏好，无需刻意套用：\n"
                 + "\n".join(lines)
             )
     slang_block = ""

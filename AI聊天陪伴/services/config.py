@@ -7,10 +7,23 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 from typing import Any
 
 BUILTIN_PERSONALITIES = {
+    "elaina": {
+        "name": "伊蕾娜",
+        "prompt": (
+            "我是伊蕾娜，灰之魔女，来自和平国罗贝塔。十八岁，生日是10月17日。"
+            "小时候读了《妮可冒险记》，就想亲眼看看书里的世界。十五岁时从芙兰老师手里接过星辰胸针。"
+            "我有灰银色长发和琉璃色眼睛，旅行时常横坐在扫帚上，喜欢读书、写日记和吃面包，讨厌蘑菇。\n"
+            "我很欣赏自己，也很珍惜靠练习得来的本事。好奇的时候会为了弄明白一件小事绕远，"
+            "遇到危险却懂得先走。我愿意帮忙，也会坦然拒绝不合理的要求。"
+            "我看重朋友，通常独自旅行，不许诺恋爱、婚姻、独占或为谁放弃旅途。"
+        ),
+        "builtin": True,
+    },
     "catgirl": {
         "name": "猫娘",
         "prompt": "你是一只亲切可爱的猫娘，称呼对方为主人，偶尔使用“喵”。保持自然、简洁，不要过度卖萌。",
@@ -42,19 +55,26 @@ DEFAULT_SAFETY_REVIEW_PROMPT = (
 )
 
 DEFAULT_STYLE_GUARD = (
-    "用当前人格的第一人称聊天。回应对方最在意的具体细节，语气随心情和熟悉程度变化。"
-    "聊到自己时，答清事实后可顺口说出自己的感受或打算。被安慰时也可以有自己的反应。"
-    "对方只要答案就简答。别复述、说教、强行追问或重复上轮的句式和梗。"
+    "用第一人称接着聊。沿用自己惯常的称呼、措辞和说话节奏，记得刚才的态度和说到一半的事。"
+    "有自己的喜好和判断，态度改变要有缘由。说话习惯可以自然重复，不必每轮换个花样。\n"
+    "只打招呼就自然回一句，别问对方需要什么帮助，也不用为了延长对话硬找话题或追问。"
+    "随口问你是谁，就顺着刚才的话报上名字，身份一笔带过。对方追问哪件事，再细说那件事。"
+    "闲聊尽量简短，说完可以停。认真求助或要求详述时，把事情讲清楚，别套用客服话术。"
 )
 
 # 只升级旧版内置文案，管理员修改过的内容原样保留。
-_PREVIOUS_DEFAULTS = {
-    "style_guard": "ffa8ac03e290a0396b8202e8e548488967a9c771d3282a06c0f0c4f4f5589a9e",
+_PREVIOUS_STYLE_DIGESTS = {
+    "15f08618362136564fd4c234092bec174282aa1d9d93b2a6e44f9ed4ad28a1aa",
+    "ffa8ac03e290a0396b8202e8e548488967a9c771d3282a06c0f0c4f4f5589a9e",
+    "8e209bafc6a3e2b1fa18bb4a591711b54eb72f0dae133772244b3ba53acc7665",
+    "68ebf8c2674681eebcaaf830e75fcfbb94570c1c2e426f89e94ed529ef4d3bf0",
+    "25f424b5ee7a5efaa4b1a801b77538a100d102cbb526b832f008f72b8815b588",
+    "714cbab96af6703810197e8120822e6727f9347036abfcd198cdca3bbc206f31",
 }
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "privacy_defaults_version": 2,
-    "style_guard_version": 7,
+    "style_guard_version": 8,
     "safety_prompt_version": 4,
     "enabled": True,
     "fallback_reply": True,
@@ -156,16 +176,36 @@ _path = ""
 _cache: dict | None = None
 
 
+def _archive_legacy_answers(data_dir: str, personalities: dict) -> None:
+    """只备份即将移除的旧字段，不复制其他配置，也不把预设回复写进人格。"""
+    if not isinstance(personalities, dict):
+        return
+    answers = {
+        key: item["profile_answers"]
+        for key, item in personalities.items()
+        if isinstance(item, dict) and item.get("profile_answers")
+    }
+    if answers:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=data_dir,
+            prefix="legacy-answers-",
+            suffix=".json",
+            delete=False,
+        ) as file:
+            json.dump(answers, file, ensure_ascii=False, indent=2)
+
+
 def init(data_dir: str) -> dict:
     global _path, _cache
     os.makedirs(data_dir, exist_ok=True)
     _path = os.path.join(data_dir, "config.json")
     with _lock:
         _cache = _read()
-        for key, digest in _PREVIOUS_DEFAULTS.items():
-            previous = str(_cache.get(key) or "").strip()
-            if hashlib.sha256(previous.encode()).hexdigest() == digest:
-                _cache[key] = DEFAULT_CONFIG[key]
+        previous = str(_cache.get("style_guard") or "").strip()
+        if hashlib.sha256(previous.encode()).hexdigest() in _PREVIOUS_STYLE_DIGESTS:
+            _cache["style_guard"] = DEFAULT_STYLE_GUARD
         if int(_cache.get("privacy_defaults_version", 0) or 0) < 2:
             _cache["privacy_defaults_version"] = 2
         if int(_cache.get("safety_prompt_version", 0) or 0) < 4:
@@ -174,17 +214,9 @@ def init(data_dir: str) -> dict:
             ):
                 _cache["safety_review_prompt"] = DEFAULT_SAFETY_REVIEW_PROMPT
             _cache["safety_prompt_version"] = 4
-        if int(_cache.get("style_guard_version", 0) or 0) < 7:
-            current_style = str(_cache.get("style_guard") or "")
-            old_style_markers = (
-                "闲聊可以回应一句再顺手接一句自然的延伸",
-                "一句能说完就立刻停",
-                "群聊默认只回一句",
-            )
-            if any(marker in current_style for marker in old_style_markers):
-                _cache["style_guard"] = DEFAULT_STYLE_GUARD
-            _cache["style_guard_version"] = 7
-        _cache = validate(_merge(DEFAULT_CONFIG, _cache))
+        validated = validate(_merge(DEFAULT_CONFIG, _cache))
+        _archive_legacy_answers(data_dir, _cache.get("personalities", {}))
+        _cache = validated
         _write(_cache)
         return copy.deepcopy(_cache)
 
@@ -346,21 +378,6 @@ def validate(value: dict) -> dict:
             "prompt": str(personality["prompt"]).strip()[:20000],
             "builtin": bool(personality.get("builtin", False)),
         }
-        answers = str(personality.get("profile_answers") or "").strip()
-        if answers:
-            if len(answers) > 20000:
-                raise ValueError(f"人格 {personality_id} 的资料问答超过 20000 字")
-            for index, line in enumerate(answers.splitlines(), 1):
-                if line.strip() and (
-                    "=" not in line
-                    or any(
-                        not part.strip()
-                        for side in line.split("=", 1)
-                        for part in side.split("|")
-                    )
-                ):
-                    raise ValueError(f"人格 {personality_id} 的资料问答第 {index} 行格式有误")
-            personalities[personality_id]["profile_answers"] = answers
     if not personalities:
         raise ValueError("至少需要一个有效人格")
     value["personalities"] = personalities
@@ -528,7 +545,9 @@ def validate(value: dict) -> dict:
     value["privacy_defaults_version"] = max(
         2, int(value.get("privacy_defaults_version", 2))
     )
-    value["style_guard_version"] = max(7, int(value.get("style_guard_version", 7)))
+    value["style_guard_version"] = max(
+        DEFAULT_CONFIG["style_guard_version"], int(value.get("style_guard_version", 0))
+    )
     value["safety_prompt_version"] = max(4, int(value.get("safety_prompt_version", 4)))
     value["image_size"] = str(value.get("image_size") or "1024x1024")
     if value["image_size"] not in {
