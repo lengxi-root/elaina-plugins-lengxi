@@ -4,7 +4,7 @@ __plugin_meta__ = {
     "name": "三角洲今日密码",
     "author": "冷曦",
     "description": "三角洲行动每日密码查询，支持详细地图显示",
-    "version": "1.0.2",
+    "version": "1.0.3",
 }
 
 
@@ -14,9 +14,16 @@ import os
 from datetime import datetime, timedelta
 
 import aiohttp
+from core.plugin.context import ctx
 from core.plugin.decorators import handler, on_unload
 
 _API = "https://i.elaina.vin/api/三角洲/密码/"
+_CONFIG_FILE = "三角洲今日密码.local.yaml"
+ctx.ensure_config(
+    {"api_key": ""},
+    filename=_CONFIG_FILE,
+    comments={"api_key": "填写 i.elaina.vin 的 API 密钥，无需添加 Bearer 前缀"},
+)
 _EMOJI = {
     "零号大坝": "🏞️",
     "长弓溪谷": "🏹",
@@ -27,7 +34,7 @@ _EMOJI = {
     "AZ3": "☢️",
 }
 _TIMEOUT = aiohttp.ClientTimeout(total=10)
-_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "jrmm")
+_DIR = ctx.get_data_path("jrmm")
 os.makedirs(_DIR, exist_ok=True)
 
 # 内存缓存: (date_str, data, fetch_time)
@@ -99,17 +106,42 @@ async def _get_data(event):
             _cache = (today, cached, 0.0)
             return cached
 
-    # 请求 API
+    # 仅在需要请求接口时读取当前密钥，修改配置后无需重载插件。
+    config = await ctx.read_config_async(_CONFIG_FILE)
+    api_key = config.get("api_key") if isinstance(config, dict) else None
+    if not isinstance(api_key, str) or not api_key.strip():
+        await event.reply(
+            f"<@{event.user_id}> 请联系管理员在 data/{_CONFIG_FILE} 中填写 api_key。"
+        )
+        return None
+
     try:
         s = await _http()
-        async with s.get(_API) as r:
-            body = await r.json(content_type=None)
-        if body.get("status") != "success" or "data" not in body:
-            raise ValueError(f"API异常: {body.get('status')}")
-        data = body["data"]
-    except Exception as e:
-        await event.reply(f"<@{event.user_id}> 获取密码失败: {e}")
+        # 禁止重定向，避免将自定义密钥请求头转发给其他站点。
+        async with s.get(
+            _API, headers={"X-API-Key": api_key.strip()}, allow_redirects=False
+        ) as r:
+            status = r.status
+            body = await r.json(content_type=None) if status == 200 else {}
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        await event.reply(f"<@{event.user_id}> 获取密码失败，请稍后重试。")
         return None
+
+    if not isinstance(body, dict):
+        body = {}
+    if (
+        status in (401, 403)
+        or str(body.get("status")) in ("401", "403")
+        or body.get("code") == "key_required"
+    ):
+        await event.reply(
+            f"<@{event.user_id}> 今日密码接口鉴权失败，请联系管理员检查 API 密钥。"
+        )
+        return None
+    if body.get("status") != "success" or "data" not in body:
+        await event.reply(f"<@{event.user_id}> 获取密码失败，请稍后重试。")
+        return None
+    data = body["data"]
 
     if _is_stale(data, ypw):
         await event.reply(f"<@{event.user_id}> 今日密码暂未出炉，预计0点20分更新")
