@@ -191,6 +191,9 @@ class DocsMonitor:
     async def _scan(self, state: dict) -> CheckResult:
         sitemap = await self._load_sitemap()
         old_pages: dict[str, dict] = state["pages"]
+        retired_url = "https://bot.q.qq.com/wiki/bot_new_product-intro/"
+        sitemap.pop(retired_url, None)
+        old_pages.pop(retired_url, None)
         initialized = bool(state.get("initialized"))
         # lastmod 仅作诊断信息，绝不用于跳过正文抓取；缺失于 sitemap 的旧页也需验证。
         urls = sorted(set(sitemap) | set(old_pages))
