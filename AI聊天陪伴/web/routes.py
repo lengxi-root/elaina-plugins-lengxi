@@ -8,9 +8,10 @@ import mimetypes
 import os
 
 from aiohttp import BodyPartReader, web
+
 from core.plugin.web_pages import register_route
 
-from ..services import affinity, central, config, learning, tts_tool
+from ..services import affinity, central, config, context, learning, native, tts_tool
 from ..storage import repository as store
 
 PREFIX = "/api/ext/ai-companion"
@@ -35,6 +36,8 @@ def register_routes() -> None:
     register_route("PUT", f"{PREFIX}/config")(_save_config)
     register_route("GET", f"{PREFIX}/stats")(_stats)
     register_route("GET", f"{PREFIX}/model-tools")(_model_tools)
+    register_route("GET", f"{PREFIX}/knowledge")(_knowledge)
+    register_route("POST", f"{PREFIX}/knowledge")(_import_knowledge)
     register_route("POST", f"{PREFIX}/models/refresh")(_refresh_models)
     register_route("PUT", f"{PREFIX}/providers/default-model")(_set_default_model)
     register_route("GET", f"{PREFIX}/reference-image")(_get_reference_image)
@@ -68,10 +71,60 @@ async def _body(request: web.Request) -> dict:
         return {}
 
 
+async def _knowledge(_request: web.Request) -> web.Response:
+    service = central.get_service()
+    if not native.available(service):
+        return web.json_response({"success": True, "data": []})
+    try:
+        result = await service.rag_list(consumer_plugin=native.CONSUMER)
+        entries = [
+            {key: row[key] for key in ("owner", "collection", "count")}
+            for row in result.get("collections", [])
+        ]
+        return web.json_response({"success": True, "data": entries})
+    except Exception:
+        return web.json_response({"success": False, "error": "知识库目录读取失败"}, status=502)
+
+
+async def _import_knowledge(request: web.Request) -> web.Response:
+    service = central.get_service()
+    body = await _body(request)
+    collection = str(body.get("collection") or "").strip()
+    text = str(body.get("text") or "").strip()
+    if not native.available(service) or not 1 <= len(collection) <= 128 or not 1 <= len(text) <= 50000:
+        return web.json_response(
+            {"success": False, "error": "请检查中央能力、知识库名称和正文（最多 5 万字）"}, status=400
+        )
+    try:
+        # 所属插件由后端固定。前端传来的 owner 不可用于向其他知识库写入。
+        result = await service.rag_import(collection, [text], consumer_plugin=native.CONSUMER)
+        return web.json_response({"success": True, "data": {"count": result["count"]}})
+    except Exception:
+        return web.json_response(
+            {"success": False, "error": "导入失败，请检查中央向量模型和知识库配置"}, status=502
+        )
+
+
+def _resolve_models(value: dict, changed: dict) -> dict:
+    """面板保存与实际调用共享目录规则。中央模块暂时离线时保留用户的选择。"""
+    if not central.get_service():
+        return {}
+    central.invalidate_catalog()
+    resolved = {}
+    for provider, model in (("provider_id", "model_preference"), ("reflection_provider_id", "reflection_model")):
+        if provider in changed or model in changed:
+            resolved[provider], resolved[model] = central.resolve_selection(
+                str(value.get(provider) or "").strip(), str(value.get(model) or "").strip()
+            )
+    return resolved
+
+
 async def _get_config(_request: web.Request) -> web.Response:
     result = config.public_config()
+    result.update(_resolve_models(result, result))
     result["has_reference_image"] = os.path.isfile(config.reference_image_path())
     result["shared_ai_available"] = central.available()
+    result["native_available"] = native.available(central.get_service())
     result["shared_ai_status"] = central.status()
     result["shared_ai"] = central.public_config()
     return web.json_response({"success": True, "data": result})
@@ -154,7 +207,10 @@ async def _save_config(request: web.Request) -> web.Response:
             for item in config.load().get("resources", [])
             if item.get("file_name")
         }
+        body.update(_resolve_models({**config.load(), **body}, body))
         value = await asyncio.to_thread(config.save, body)
+        if not value.get("enabled") or not native.use_memory(value):
+            native.clear_vectors()
         current_files = {
             str(item.get("file_name") or "")
             for item in value.get("resources", [])
@@ -164,28 +220,8 @@ async def _save_config(request: web.Request) -> web.Response:
             path = config.resource_file_path(file_name)
             if path and os.path.isfile(path):
                 await asyncio.to_thread(os.remove, path)
-        requested_provider = str(value.get("provider_id") or "")
-        resolved_provider, model = central.resolve_selection(
-            requested_provider,
-            value.get("model_preference", ""),
-        )
-        provider_id = (
-            requested_provider
-            if not requested_provider or resolved_provider == requested_provider
-            else ""
-        )
-        if (
-            value.get("provider_id") != provider_id
-            or value.get("model_preference") != model
-        ):
-            value = await asyncio.to_thread(
-                config.save,
-                {
-                    "provider_id": provider_id,
-                    "model_preference": model,
-                },
-            )
         value["shared_ai_available"] = central.available()
+        value["native_available"] = native.available(central.get_service())
         value["shared_ai_status"] = central.status()
         value["shared_ai"] = central.public_config()
         value["has_reference_image"] = os.path.isfile(config.reference_image_path())
@@ -351,6 +387,7 @@ async def _set_default_model(request: web.Request) -> web.Response:
 
 async def _stats(_request: web.Request) -> web.Response:
     data = await asyncio.to_thread(store.stats)
+    data.update(learning_pending=learning.pending_count(), summary_pending=context.pending_count())
     current = config.load()
     provider_id, model = central.resolve_selection(
         current.get("provider_id", ""), current.get("model_preference", "")
@@ -409,6 +446,8 @@ async def _clear_context(request: web.Request) -> web.Response:
     body = await _body(request)
     scope = str(body.get("scope") or "").strip()
     deleted = await asyncio.to_thread(store.clear, scope)
+    learning.clear_context(scope)
+    context.discard(scope)
     return web.json_response({"success": True, "data": {"deleted": deleted}})
 
 
@@ -525,6 +564,7 @@ async def _set_affinity(request: web.Request) -> web.Response:
     except (TypeError, ValueError):
         return web.json_response({"success": False, "error": "好感度必须是数字"}, status=400)
     state = await asyncio.to_thread(store.set_user_affinity, scope, value)
+    learning.clear_user(scope)
     return web.json_response({"success": True, "data": state})
 
 
@@ -534,6 +574,7 @@ async def _reset_affinity(request: web.Request) -> web.Response:
     if not scope:
         return web.json_response({"success": False, "error": "缺少用户 scope"}, status=400)
     deleted = await asyncio.to_thread(store.reset_user_state, scope)
+    learning.clear_user(scope)
     return web.json_response({"success": True, "data": {"deleted": deleted}})
 
 

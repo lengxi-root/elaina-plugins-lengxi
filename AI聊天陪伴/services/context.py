@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import weakref
+from functools import partial
 
-from . import central
 from ..storage import repository as store
+from . import central
 
+_epochs: weakref.WeakValueDictionary[str, asyncio.Event] = weakref.WeakValueDictionary()
 _pending: dict[str, asyncio.Task] = {}
+_waiting: dict[str, tuple[int, dict]] = {}
 _log = logging.getLogger(__name__)
 
 
@@ -55,47 +59,85 @@ def window(scope: str, text: str, config: dict) -> tuple[list[dict], str, int]:
 
 async def _summarize(scope: str, before_id: int, config: dict) -> None:
     try:
-        summary, through, rows = await asyncio.to_thread(
-            store.context_rows,
-            scope,
-            config.get("context_expire_seconds", 86400),
-            512,
-            before_id=before_id,
-        )
-        budget = min(8192, config.get("context_token_limit", 131072) // 2)
-        batch: list[dict] = []
-        for row in rows:
-            cost = 4 + tokens(row["content"])
-            if cost > budget:
-                if not batch:
-                    # 单条历史也可能超窗，只为摘要采样首尾，数据库保留完整原文。
-                    n = (budget - 16) // 2
-                    content = row["content"]
-                    batch.append(
-                        {**row, "content": content[:n] + "…[省略]…" + content[-n:]}
-                    )
-                break
-            budget -= cost
-            batch.append(row)
-        if batch:
-            updated = await central.compress_context(config, batch, summary)
-            await asyncio.to_thread(
-                store.advance_summary, scope, through, batch[-1]["id"], updated
+        expiry = config.get("context_expire_seconds", 86400)
+        # 批处理可能比历史有效期更长。旧批次失效后仅重新读取仍有效的记录。
+        for _ in range(2):
+            summary, through, rows = await asyncio.to_thread(
+                store.context_rows, scope, expiry, 512, before_id=before_id,
             )
+            budget = min(8192, config.get("context_token_limit", 131072) // 2)
+            batch: list[dict] = []
+            for row in rows:
+                cost = 4 + tokens(row["content"])
+                if cost > budget:
+                    if not batch:
+                        n = (budget - 16) // 2
+                        content = row["content"]
+                        batch.append({**row, "content": content[:n] + "…[省略]…" + content[-n:]})
+                    break
+                budget -= cost
+                batch.append(row)
+            if not batch:
+                return
+            updated = await central.compress_context(config, batch, summary)
+            if not updated or await asyncio.to_thread(
+                store.advance_summary, scope, through, batch[-1]["id"], updated,
+                first_id=batch[0]["id"], expire_seconds=expiry,
+            ):
+                return
     except Exception as error:
         _log.warning("后台会话摘要未更新，保留原始消息：%s", str(error)[:200])
-    finally:
-        _pending.pop(scope, None)
+
+
+def _drain() -> None:
+    for scope in list(_waiting):
+        before_id, config = _waiting[scope]
+        limit = 32 if config.get("native_batch_enabled") else 2
+        if scope in _pending or len(_pending) >= limit:
+            continue
+        del _waiting[scope]
+        task = asyncio.create_task(_summarize(scope, before_id, config))
+        _pending[scope] = task
+        task.add_done_callback(partial(_finished, scope))
+
+
+def _finished(scope: str, task: asyncio.Task) -> None:
+    if _pending.get(scope) is task:
+        _pending.pop(scope)
+        _drain()
 
 
 def schedule(scope: str, before_id: int, config: dict) -> None:
-    if before_id and scope not in _pending and len(_pending) < 2:
-        _pending[scope] = asyncio.create_task(_summarize(scope, before_id, config))
+    if before_id:
+        # 同一用户只保留最新待处理范围，正在运行的任务结束后继续推进。
+        _waiting[scope] = (before_id, config)
+        _drain()
+
+
+def pending_count() -> int:
+    return len(_waiting) + len(_pending)
+
+
+def invalidation(scope: str) -> asyncio.Event:
+    """同一会话的排队和在途请求共享清空信号，避免每个流式分片都查询数据库。"""
+    return _epochs.setdefault(scope, asyncio.Event())
+
+
+def discard(scope: str = "") -> None:
+    for key, signal in list(_epochs.items()):
+        if not scope or key == scope:
+            signal.set()
+            _epochs.pop(key, None)
+    for key in list(_waiting):
+        if not scope or key == scope:
+            del _waiting[key]
+    for key, task in list(_pending.items()):
+        if not scope or key == scope:
+            task.cancel()
 
 
 async def stop() -> None:
     tasks = list(_pending.values())
-    for task in tasks:
-        task.cancel()
+    discard()
     await asyncio.gather(*tasks, return_exceptions=True)
     _pending.clear()

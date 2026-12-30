@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
-from collections import Counter
 import sqlite3
 import threading
 import time
+from collections import Counter
 
 _lock = threading.RLock()
 _connection: sqlite3.Connection | None = None
@@ -181,8 +181,20 @@ def _conn() -> sqlite3.Connection:
     return _connection
 
 
-def append(scope: str, role: str, content: str, max_messages: int = 0) -> int:
+def context_revision(scope: str) -> int:
+    """会话键和个人记忆键使用不同前缀。空键专门表示面板全量清空。"""
     with _lock:
+        return int(_conn().execute(
+            "SELECT COALESCE(SUM(revision),0) FROM learning_revisions WHERE scope IN ('',?)",
+            (scope,),
+        ).fetchone()[0])
+
+
+def append(scope: str, role: str, content: str, max_messages: int = 0, *, expected_context: int | None = None) -> int:
+    with _lock, _conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if expected_context is not None and context_revision(scope) != expected_context:
+            return 0
         cursor = _conn().execute(
             "INSERT INTO messages(scope, role, content, created_at) VALUES(?,?,?,?)",
             (scope, role, content, time.time()),
@@ -200,20 +212,24 @@ def append(scope: str, role: str, content: str, max_messages: int = 0) -> int:
 def clear_messages(scope: str = "") -> int:
     """删除消息但保留该会话的压缩摘要。"""
     with _lock:
-        if scope:
-            cursor = _conn().execute("DELETE FROM messages WHERE scope=?", (scope,))
-        else:
-            cursor = _conn().execute("DELETE FROM messages")
+        cursor = (
+            _conn().execute("DELETE FROM messages WHERE scope=?", (scope,))
+            if scope
+            else _conn().execute("DELETE FROM messages")
+        )
         _conn().commit()
         return cursor.rowcount
 
 
 def append_exchange(
-    scope: str, text: str, reply: str, *, private: bool = False
-) -> None:
+    scope: str, text: str, reply: str, *, private: bool = False, expected_context: int | None = None
+) -> bool:
     """审核成功后一次提交完整对话，生成失败或被拦截时不留下半轮消息。"""
     now = time.time()
     with _lock, _conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if expected_context is not None and context_revision(scope) != expected_context:
+            return False
         if private:
             db.execute(
                 "INSERT OR REPLACE INTO private_contacts(scope,last_at) VALUES(?,?)",
@@ -223,6 +239,7 @@ def append_exchange(
             "INSERT INTO messages(scope, role, content, created_at) VALUES(?,?,?,?)",
             [(scope, "user", text, now), (scope, "assistant", reply, now)],
         )
+        return True
 
 
 def context_rows(
@@ -239,7 +256,7 @@ def context_rows(
         summary, through = (
             (str(row["summary"]), int(row["through_id"])) if row else ("", 0)
         )
-        query = "SELECT id,role,content FROM messages WHERE scope=? AND id>? AND created_at>=?"
+        query = "SELECT id,role,content,created_at FROM messages WHERE scope=? AND id>? AND created_at>=?"
         params: list = [scope, through, cutoff]
         if before_id:
             query += " AND id<? ORDER BY id ASC"
@@ -253,24 +270,31 @@ def context_rows(
 
 
 def advance_summary(
-    scope: str, previous_id: int, through_id: int, summary: str
+    scope: str, previous_id: int, through_id: int, summary: str, *,
+    expire_seconds: int = 86400, first_id: int | None = None,
 ) -> bool:
-    """更新摘要游标。用户清空历史或另一次任务已经推进时，丢弃过期结果。"""
+    """按最早来源时间保存摘要，批次返回时重新核验来源、旧摘要和游标。"""
     with _lock, _conn() as db:
-        if not db.execute(
-            "SELECT 1 FROM messages WHERE scope=? AND id=?", (scope, through_id)
-        ).fetchone():
-            return False
+        db.execute("BEGIN IMMEDIATE")
+        cutoff = time.time() - expire_seconds if expire_seconds > 0 else 0
         row = db.execute(
-            "SELECT through_id FROM context_summaries WHERE scope=?", (scope,)
+            "SELECT through_id,updated_at FROM context_summaries WHERE scope=? AND updated_at>=?",
+            (scope, cutoff),
         ).fetchone()
         if (int(row[0]) if row else 0) != previous_id:
             return False
+        first, last, oldest = db.execute(
+            "SELECT MIN(id),MAX(id),MIN(created_at) FROM messages WHERE scope=? AND id>=? AND id<=?",
+            (scope, first_id if first_id is not None else previous_id + 1, through_id),
+        ).fetchone()
+        if last != through_id or (first_id is not None and first != first_id) or oldest < cutoff:
+            return False
+        origin = min(oldest, row[1]) if row else oldest
         db.execute(
             "INSERT INTO context_summaries(scope, summary, updated_at, through_id) VALUES(?,?,?,?) "
             "ON CONFLICT(scope) DO UPDATE SET summary=excluded.summary, "
             "updated_at=excluded.updated_at, through_id=excluded.through_id",
-            (scope, summary, time.time(), through_id),
+            (scope, summary, origin, through_id),
         )
         return True
 
@@ -298,7 +322,8 @@ def history(scope: str, limit: int, expire_seconds: int) -> list[dict[str, str]]
 
 
 def clear(scope: str = "") -> int:
-    with _lock:
+    with _lock, _conn():
+        _bump_learning_revision(scope)
         if scope:
             cursor = _conn().execute("DELETE FROM messages WHERE scope=?", (scope,))
             _conn().execute("DELETE FROM context_summaries WHERE scope=?", (scope,))
@@ -330,11 +355,12 @@ def prune_expired(expire_seconds: int) -> dict:
     return {"messages": messages}
 
 
-def get_summary(scope: str) -> str:
+def get_summary(scope: str, expire_seconds: int = 0) -> str:
+    cutoff = time.time() - expire_seconds if expire_seconds > 0 else 0
     with _lock:
         row = (
             _conn()
-            .execute("SELECT summary FROM context_summaries WHERE scope=?", (scope,))
+            .execute("SELECT summary FROM context_summaries WHERE scope=? AND updated_at>=?", (scope, cutoff))
             .fetchone()
         )
     return str(row["summary"] or "") if row else ""
@@ -460,6 +486,19 @@ def memories(scopes: list[str], limit: int = 30) -> list[dict]:
     return [dict(row) for row in reversed(rows)]
 
 
+def memory_page(scope: str, page: int, size: int = 8) -> tuple[list[dict], int]:
+    """遍历全部有效记忆，包括手动记忆达到上限后保存的自动条目。"""
+    with _lock:
+        db = _conn()
+        total = int(db.execute("SELECT COUNT(*) FROM memories WHERE scope=?", (scope,)).fetchone()[0])
+        rows = db.execute(
+            "SELECT id,content,source,evidence FROM memories WHERE scope=? "
+            "ORDER BY (source='user') DESC,id DESC LIMIT ? OFFSET ?",
+            (scope, size, max(0, page - 1) * size),
+        ).fetchall()
+    return [dict(row) for row in rows], (total + size - 1) // size
+
+
 def clear_memories(scope: str) -> int:
     with _lock:
         cursor = _conn().execute("DELETE FROM memories WHERE scope=?", (scope,))
@@ -473,6 +512,21 @@ def learning_revision(scope: str) -> int:
     with _lock:
         row = _conn().execute("SELECT revision FROM learning_revisions WHERE scope=?", (scope,)).fetchone()
     return int(row[0]) if row else 0
+
+
+def current_reflection(scope: str, context_version: int, memory_scope: str, revision: int) -> bool:
+    with _lock:
+        return context_revision(scope) == context_version and learning_revision(memory_scope) == revision
+
+
+def write_reflection(versions: tuple[str, int, str, int], operation, *args) -> bool:
+    """同一把数据库锁覆盖版本检查和写入，防止面板重置穿插到旧结果中间。"""
+    with _lock, _conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not current_reflection(*versions):
+            return False
+        operation(*args)
+        return True
 
 
 def _bump_learning_revision(scope: str) -> None:
@@ -1017,7 +1071,8 @@ def update_user_state(
 
 def set_user_affinity(scope: str, affinity: float) -> dict:
     get_user_state(scope)
-    with _lock:
+    with _lock, _conn():
+        _bump_learning_revision(scope)
         _conn().execute(
             "UPDATE user_states SET affinity=?, updated_at=? WHERE scope=?",
             (
@@ -1042,7 +1097,8 @@ def set_voice_pref(scope: str, enabled: bool) -> dict:
 
 
 def reset_user_state(scope: str) -> bool:
-    with _lock:
+    with _lock, _conn():
+        _bump_learning_revision(scope)
         deleted = _conn().execute(
             "DELETE FROM user_states WHERE scope=?", (str(scope),)
         ).rowcount

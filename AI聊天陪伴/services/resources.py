@@ -7,6 +7,7 @@ import os
 from urllib.parse import urlsplit
 
 from . import config, network_tools, safety
+from .receipts import confirmed
 
 
 def catalog_prompt(items: list[dict]) -> str:
@@ -80,7 +81,7 @@ async def run(arguments: dict, items: list[dict], context: dict | None = None) -
             sent = await sender(data, content="")
         except Exception:  # noqa: BLE001 - 可选媒体失败不能影响文字回复
             return {"ok": True, "sent": False}
-        if sent is None:
+        if confirmed(sent) is not True:
             return {"ok": True, "sent": False}
         return {
             "ok": True,

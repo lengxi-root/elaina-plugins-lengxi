@@ -13,8 +13,9 @@ import time
 
 from core.base.logger import PLUGIN, get_logger
 
-from . import central
 from ..storage import repository as store
+from . import central
+from .receipts import confirmed
 
 log = get_logger(PLUGIN, "AI聊天陪伴")
 
@@ -150,7 +151,7 @@ def _greeting_instruction(current: dict) -> str:
     hour = _dt.datetime.now().hour
     if 5 <= hour < 12:
         return "这是一条早上问候，自然地道一声早安，可以结合时间段随口说一句日常。"
-    if 21 <= hour or hour < 2:
+    if hour >= 21 or hour < 2:
         return "这是一条睡前问候，自然地道一声晚安或提醒对方早点休息。"
     return "这是一条日常问候，自然地打个招呼、关心一下对方。"
 
@@ -177,13 +178,13 @@ async def _group_targets(current: dict) -> list[dict]:
     return targets
 
 
-async def _send(scope: str, kind: str, send_coroutine, content: str = "") -> bool:
+async def _send(scope: str, kind: str, send_coroutine, content: str = "", *, expected_context: int | None = None) -> bool:
     _INFLIGHT.add(scope)
     try:
-        ok, _data, _payload = await send_coroutine
+        ok = confirmed(await send_coroutine) is True
         await asyncio.to_thread(store.log_proactive, scope, kind, content, bool(ok))
         if ok and scope.startswith("userchat:"):
-            await asyncio.to_thread(store.append, scope, "assistant", content)
+            await asyncio.to_thread(store.append, scope, "assistant", content, expected_context=expected_context)
         if not ok:
             log.info("主动消息发送未成功（%s），已记录", scope)
         return bool(ok)
@@ -232,8 +233,10 @@ async def _handle_private(current: dict) -> None:
         return
     for target in await _eligible_private_targets(current):
         scope = target["scope"]
-        summary = await asyncio.to_thread(store.get_summary, scope)
-        recent = await asyncio.to_thread(store.history, scope, 4, 7 * 86400)
+        version = await asyncio.to_thread(store.context_revision, scope)
+        expiry = current.get("context_expire_seconds", 86400)
+        summary = await asyncio.to_thread(store.get_summary, scope, expiry)
+        recent = await asyncio.to_thread(store.history, scope, 4, min(expiry or 7 * 86400, 7 * 86400))
         context_text = "\n".join(
             f"{item['role']}: {str(item['content'])[:200]}" for item in recent
         )
@@ -281,8 +284,10 @@ async def _handle_private(current: dict) -> None:
                 scope, max(30, int(latest.get("proactive_idle_minutes", 120))) * 60
             ):
                 continue
+            if await asyncio.to_thread(store.context_revision, scope) != version:
+                continue
             await _send(scope, "greeting" if use_greeting else "idle_chat",
-                        sender.send_to_user(parts[2], text), text)
+                        sender.send_to_user(parts[2], text), text, expected_context=version)
         except Exception as error:  # noqa: BLE001
             log.debug("私聊主动消息失败（%s）: %s", scope, str(error)[:200])
         finally:

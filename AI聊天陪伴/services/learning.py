@@ -15,13 +15,15 @@ from collections import deque
 
 from core.base.logger import PLUGIN, get_logger
 
+from ..storage import repository as store
 from . import affinity, central
 from . import config as companion_config
-from ..storage import repository as store
 
 log = get_logger(PLUGIN, "AI聊天陪伴")
 
 _QUEUE: asyncio.Queue | None = None
+_ACTIVE_COUNT = 0
+_INFLIGHT: dict[str, asyncio.Task] = {}
 _WORKER_TASK: asyncio.Task | None = None
 _TICK_TASK: asyncio.Task | None = None
 _MERGE_LOCKS: dict[str, asyncio.Lock] = {}
@@ -34,20 +36,20 @@ _GROUP_RECENT: dict[str, deque] = {}
 
 _CJK_RUN = re.compile(r"[一-鿿]{2,}")
 _LATIN_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]{1,15}")
-_STOPWORDS = frozenset(
-    "什么 怎么 怎么样 为什么 哪个 哪些 这个 那个 这样 那样 这里 那里 这些 那些 "
-    "你们 我们 他们 她们 自己 大家 咱们 别人 有人 每个 任何 所有 全部 一些 一点 "
-    "就是 也是 还是 要是 如果 虽然 但是 而且 因为 所以 不过 然后 于是 "
-    "已经 曾经 正在 将要 马上 立刻 突然 一直 总是 常常 经常 偶尔 从来 终于 "
-    "知道 明白 懂得 了解 觉得 感觉 认为 以为 想要 希望 喜欢 讨厌 害怕 "
-    "可以 能够 应该 必须 需要 说不定 大概 也许 可能 肯定 其实 真的 确实 "
-    "没有 不是 不能 不要 不用 好吗 行吧 好的 嗯嗯 哈哈 "
-    "时候 地方 东西 事情 问题 原因 结果 方式 方法 情况 状态 "
-    "今天 明天 昨天 现在 刚才 等下 待会 上午 下午 晚上 早上 中午 "
-    "一个 两个 三个 第一 最后 开始 结束 继续 停止 出来 进去 上来 下去 "
-    "一下 一样 一起 一般 消息 说话 聊天 回复 发消息 机器人 人工智能 助手 "
-    "给你 请问 回答 知道吗 对吧 是吧 好吧 好的呢".split()
-)
+_STOPWORDS = frozenset((
+    "什么", "怎么", "怎么样", "为什么", "哪个", "哪些", "这个", "那个", "这样", "那样", "这里", "那里", "这些", "那些",
+    "你们", "我们", "他们", "她们", "自己", "大家", "咱们", "别人", "有人", "每个", "任何", "所有", "全部", "一些", "一点",
+    "就是", "也是", "还是", "要是", "如果", "虽然", "但是", "而且", "因为", "所以", "不过", "然后", "于是",
+    "已经", "曾经", "正在", "将要", "马上", "立刻", "突然", "一直", "总是", "常常", "经常", "偶尔", "从来", "终于",
+    "知道", "明白", "懂得", "了解", "觉得", "感觉", "认为", "以为", "想要", "希望", "喜欢", "讨厌", "害怕",
+    "可以", "能够", "应该", "必须", "需要", "说不定", "大概", "也许", "可能", "肯定", "其实", "真的", "确实",
+    "没有", "不是", "不能", "不要", "不用", "好吗", "行吧", "好的", "嗯嗯", "哈哈",
+    "时候", "地方", "东西", "事情", "问题", "原因", "结果", "方式", "方法", "情况", "状态",
+    "今天", "明天", "昨天", "现在", "刚才", "等下", "待会", "上午", "下午", "晚上", "早上", "中午",
+    "一个", "两个", "三个", "第一", "最后", "开始", "结束", "继续", "停止", "出来", "进去", "上来", "下去",
+    "一下", "一样", "一起", "一般", "消息", "说话", "聊天", "回复", "发消息", "机器人", "人工智能", "助手",
+    "给你", "请问", "回答", "知道吗", "对吧", "是吧", "好吧", "好的呢",
+))
 _MAX_QUEUE = 200
 _MAX_COUNTER_TERMS = 4000
 
@@ -64,6 +66,7 @@ def enqueue_exchange(
     bot_text: str,
     current: dict,
     memory_revision: int = 0,
+    context_version: int = 0,
 ) -> None:
     """把一轮成功对话记入缓冲；按节流配置决定是否触发一次反思。"""
     if not current.get("reflection_enabled"):
@@ -77,7 +80,8 @@ def enqueue_exchange(
     buffer = _PAIR_BUFFER.setdefault(scope, deque(maxlen=4))
     # 同一会话能切换人格，旧人格的几轮对话不能归到新人格名下。
     if buffer and (
-        buffer[-1]["_revision"] != memory_revision
+        buffer[-1]["_context_version"] != context_version
+        or buffer[-1]["_revision"] != memory_revision
         or buffer[-1]["_personality"] != personality_id
     ):
         buffer.clear()
@@ -87,6 +91,7 @@ def enqueue_exchange(
             "user": str(user_text or "")[:600],
             "bot": str(bot_text or "")[:600],
             "_revision": memory_revision,
+            "_context_version": context_version,
             "_personality": personality_id,
         }
     )
@@ -107,9 +112,10 @@ def enqueue_exchange(
         "personality_id": str(personality_id or ""),
         "pairs": list(buffer),
         "memory_revision": memory_revision,
+        "context_version": context_version,
     }
     queue = _ensure_queue()
-    if queue is None:
+    if queue is None or queue.qsize() + _ACTIVE_COUNT >= _MAX_QUEUE:
         return
     try:
         queue.put_nowait(item)
@@ -158,6 +164,24 @@ async def stop() -> None:
     reset_runtime()
 
 
+def clear_context(scope: str = "") -> None:
+    """释放旧反思的本地等待。批内其他用户仍正常取回结果，排队项由数据库版本拦截。"""
+    for key, job in list(_INFLIGHT.items()):
+        if not scope or key == scope:
+            job.cancel()
+    for mapping in (_ROUND_COUNTERS, _LAST_REFLECT, _PAIR_BUFFER):
+        if scope:
+            mapping.pop(scope, None)
+        else:
+            mapping.clear()
+
+
+def clear_user(memory_scope: str) -> None:
+    """面板按用户资料键修改画像，反思缓冲则按对应的会话键保存。"""
+    if memory_scope.startswith("user:"):
+        clear_context("userchat:" + memory_scope.removeprefix("user:"))
+
+
 def reset_runtime() -> None:
     _ROUND_COUNTERS.clear()
     _LAST_REFLECT.clear()
@@ -175,21 +199,67 @@ async def _tick_loop() -> None:
             log.warning("群黑话学习失败: %s", str(error)[:200])
 
 
+def pending_count() -> int:
+    return _ACTIVE_COUNT + (_QUEUE.qsize() if _QUEUE is not None else 0)
+
+
 async def _worker() -> None:
-    while True:
-        queue = _ensure_queue()
-        if queue is None:
-            await asyncio.sleep(1)
-            continue
-        item = await queue.get()
-        try:
+    """每位用户只有一个写入者。不同用户可以继续提交，不等待较早的远程批次。"""
+    global _ACTIVE_COUNT
+    queue = _ensure_queue()
+    if queue is None:
+        return
+    groups: dict[str, deque] = {}
+    serial = asyncio.Lock()
+
+    async def reflect(item: dict) -> None:
+        if companion_config.get_value("native_batch_enabled", False):
             await _process_reflection(item)
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:  # noqa: BLE001 - 反思失败不影响主流程
-            log.warning("对话反思失败: %s", str(error)[:300])
+        else:
+            async with serial:
+                await _process_reflection(item)
+
+    async def process(scope: str) -> None:
+        global _ACTIVE_COUNT
+        items = groups[scope]
+        worker = asyncio.current_task()
+        try:
+            while items:
+                item = items.popleft()
+                key = item.get("scope") or scope
+                job = asyncio.create_task(reflect(item))
+                _INFLIGHT[key] = job
+                try:
+                    await job
+                except asyncio.CancelledError:
+                    # 单个旧任务失效后继续同一用户的新会话。卸载插件时取消整个工作线程。
+                    if worker is not None and worker.cancelling():
+                        raise
+                except Exception as error:
+                    log.warning("对话反思失败 (%s)", type(error).__name__)
+                finally:
+                    _INFLIGHT.pop(key, None)
+                    queue.task_done()
+                    _ACTIVE_COUNT -= 1
         finally:
-            queue.task_done()
+            groups.pop(scope, None)
+            _ACTIVE_COUNT -= len(items)
+            for _ in items:
+                queue.task_done()
+
+    try:
+        async with asyncio.TaskGroup() as tasks:
+            while True:
+                item = await queue.get()
+                scope = item["memory_scope"]
+                _ACTIVE_COUNT += 1
+                if scope in groups:
+                    groups[scope].append(item)
+                else:
+                    groups[scope] = deque([item])
+                    tasks.create_task(process(scope))
+    finally:
+        _ACTIVE_COUNT = 0
 
 
 # ---- 反思调用与结论落地 ----
@@ -245,7 +315,8 @@ async def _process_reflection(item: dict) -> None:
     if not memory_scope:
         return
     revision = int(item.get("memory_revision", 0))
-    if await asyncio.to_thread(store.learning_revision, memory_scope) != revision:
+    versions = (str(item.get("scope") or ""), int(item.get("context_version", 0)), memory_scope, revision)
+    if not await asyncio.to_thread(store.current_reflection, *versions):
         return
     use_memory = current.get("auto_memory_enabled") and current.get("memory_enabled", True)
     if not (current.get("affinity_enabled") or use_memory or current.get("learning_enabled")):
@@ -286,7 +357,7 @@ async def _process_reflection(item: dict) -> None:
     current = companion_config.load()
     if not current.get("reflection_enabled"):
         return
-    if await asyncio.to_thread(store.learning_revision, memory_scope) != revision:
+    if not await asyncio.to_thread(store.current_reflection, *versions):
         return
 
     if current.get("affinity_enabled"):
@@ -295,7 +366,7 @@ async def _process_reflection(item: dict) -> None:
         except (TypeError, ValueError):
             delta = 0.0
         await asyncio.to_thread(
-            affinity.apply_reflection,
+            store.write_reflection, versions, affinity.apply_reflection,
             memory_scope,
             delta,
             str(result.get("mood") or ""),
@@ -306,7 +377,7 @@ async def _process_reflection(item: dict) -> None:
     if current.get("auto_memory_enabled") and current.get("memory_enabled", True):
         limit = int(current.get("memory_items_limit", 30) or 30)
         await asyncio.to_thread(
-            store.apply_memory_reflection, memory_scope, result.get("memories", []),
+            store.write_reflection, versions, store.apply_memory_reflection, memory_scope, result.get("memories", []),
             result.get("memory_updates", []), [pair["user"] for pair in pairs],
             str(item.get("scope") or ""), limit, revision,
         )
@@ -323,7 +394,7 @@ async def _process_reflection(item: dict) -> None:
             evidence = str(candidate.get("evidence") or "").strip()
             if pattern and evidence and any(evidence in pair["user"] for pair in pairs):
                 await asyncio.to_thread(
-                    store.add_style_candidate,
+                    store.write_reflection, versions, store.add_style_candidate,
                     scope,
                     personality_id,
                     evidence,
@@ -339,7 +410,7 @@ async def _process_reflection(item: dict) -> None:
                 continue
             evidence = str(entry.get("evidence") or "").strip()
             if isinstance(entry.get("id"), int) and entry["id"] in allowed and evidence and any(evidence in pair["user"] for pair in pairs):
-                await asyncio.to_thread(store.reject_style, memory_scope, personality_id, entry["id"], evidence)
+                await asyncio.to_thread(store.write_reflection, versions, store.reject_style, memory_scope, personality_id, entry["id"], evidence)
 
 
 async def maybe_merge_styles(current: dict, personality_id: str) -> int:
@@ -495,37 +566,47 @@ async def _flush_slang(current: dict) -> None:
                 try:
                     await asyncio.to_thread(store.bump_slang_terms, scope, counters)
                 except Exception:
-                    pending = _SLANG_COUNTERS.setdefault(scope, {})
+                    retry_counts = _SLANG_COUNTERS.setdefault(scope, {})
                     for term, count in counters.items():
-                        pending[term] = pending.get(term, 0) + count
+                        retry_counts[term] = retry_counts.get(term, 0) + count
                     raise
         await asyncio.to_thread(store.prune_slang_stats, 2, 7)
     if not current.get("slang_enabled"):
         return
     min_frequency = max(2, int(current.get("slang_min_frequency", 5) or 5))
-    inferred = 0
+    pending: list[tuple[str, dict, list[str]]] = []
     for scope in list(_GROUP_RECENT.keys()):
-        if inferred >= 3:
+        if len(pending) >= 3:
             break
         hot = await asyncio.to_thread(store.hot_slang_terms, scope, min_frequency, 3)
-        for row in hot:
-            if inferred >= 3:
-                break
-            contexts = list(_GROUP_RECENT.get(scope, []))[-8:]
-            meaning = await _infer_slang(current, str(row["term"]), contexts)
-            inferred += 1
-            if meaning is None:
-                continue
-            status = ("pending" if current.get("learning_review_required", True) else "approved") if meaning.get("slang") else "rejected"
-            await asyncio.to_thread(
-                store.add_slang_term,
-                scope,
-                str(row["term"]),
-                meaning.get("meaning", ""),
-                meaning.get("example", ""),
-                int(row.get("count") or 0),
-                status,
-            )
+        for row in hot[:3 - len(pending)]:
+            pending.append((scope, row, list(_GROUP_RECENT.get(scope, []))[-8:]))
+
+    async def infer(scope: str, row: dict, contexts: list[str]) -> None:
+        meaning = await _infer_slang(current, str(row["term"]), contexts)
+        if meaning is None:
+            return
+        latest = companion_config.load()
+        if not latest.get("reflection_enabled") or not latest.get("slang_enabled"):
+            return
+        status = ("pending" if latest.get("learning_review_required", True) else "approved") if meaning.get("slang") else "rejected"
+        await asyncio.to_thread(
+            store.add_slang_term,
+            scope,
+            str(row["term"]),
+            meaning.get("meaning", ""),
+            meaning.get("example", ""),
+            int(row.get("count") or 0),
+            status,
+        )
+
+    if current.get("native_batch_enabled"):
+        async with asyncio.TaskGroup() as tasks:
+            for item in pending:
+                tasks.create_task(infer(*item))
+    else:
+        for item in pending:
+            await infer(*item)
 
 
 async def _infer_slang(current: dict, term: str, contexts: list[str]) -> dict | None:

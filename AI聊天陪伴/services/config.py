@@ -113,6 +113,20 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "context_expire_seconds": 86400,
     "memory_enabled": True,
     "memory_items_limit": 30,
+    "native_memory_enabled": False,
+    "native_rag_enabled": False,
+    "native_rag_owner": "admin",
+    "native_rag_collection": "",
+    "native_top_k": 4,
+    "native_rerank_enabled": False,
+    "native_search_enabled": False,
+    "native_asr_enabled": False,
+    "native_files_enabled": False,
+    "native_tts_enabled": False,
+    "native_tts_voice": "",
+    "native_batch_enabled": False,
+    "native_batch_provider_id": "",
+    "native_batch_model": "",
     "tools_on_demand": True,
     "chat_model_timeout_seconds": 30,
     "vision_model_timeout_seconds": 60,
@@ -346,6 +360,10 @@ def _parse_persistent_buttons(raw) -> list[list[dict]]:
 
 
 def validate(value: dict) -> dict:
+    for key in ("native_rag_owner", "native_rag_collection", "native_tts_voice", "native_batch_provider_id"):
+        value[key] = str(value.get(key) or DEFAULT_CONFIG[key]).strip()[:128]
+    value["native_batch_model"] = str(value.get("native_batch_model") or "").strip()[:256]
+    value["native_top_k"] = min(10, max(1, int(value.get("native_top_k", 4))))
     value["provider_id"] = str(value.get("provider_id") or "").strip()[:128]
     value["model_preference"] = str(value.get("model_preference") or "").strip()[:256]
     value["companion_context"] = str(value.get("companion_context") or "").strip()[
@@ -568,8 +586,8 @@ def validate(value: dict) -> dict:
             continue
         provider_id = str(item.get("provider_id") or "").strip()[:128]
         model = str(item.get("model") or "").strip()[:256]
-        key = (provider_id, model)
-        if provider_id and model and key not in seen_routes:
+        route_key = (provider_id, model)
+        if provider_id and model and route_key not in seen_routes:
             normalized_routes.append(
                 {
                     "provider_id": provider_id,
@@ -577,7 +595,7 @@ def validate(value: dict) -> dict:
                     "enabled": bool(item.get("enabled", True)),
                 }
             )
-            seen_routes.add(key)
+            seen_routes.add(route_key)
     value["image_routes"] = normalized_routes
     value["image_persona_prompt"] = str(
         value.get("image_persona_prompt") or ""
@@ -744,6 +762,18 @@ def validate(value: dict) -> dict:
             str(item).strip().strip("＃#") for item in raw_groups if str(item).strip()
         )
     )[:100]
+    for setting_name in (
+        "native_memory_enabled",
+        "native_rag_enabled",
+        "native_rerank_enabled",
+        "native_search_enabled",
+        "native_asr_enabled",
+        "native_files_enabled",
+        "native_tts_enabled",
+        "native_batch_enabled",
+    ):
+        # 涉及向服务商提交个人内容，只有显式开启才允许发送。
+        value[setting_name] = value.get(setting_name) is True
     for setting_name in (
         "enabled",
         "fallback_reply",

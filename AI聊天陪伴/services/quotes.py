@@ -94,8 +94,13 @@ def _parse(parts: list[dict]) -> Quote:
     urls = list(dict.fromkeys(url for p in parts for url in _images(p)))[:8]
     text = "\n".join(p["content"] for p in parts if isinstance(p.get("content"), str))
     text = re.sub(r"<@!?[\w-]+>", "", text)
-    text = re.sub(r"\[图片\]https?://[^\s<>]+", "[图片]", text)
-    for url in urls:
+    text = re.sub(r"(\[(?:图片|语音|视频|文件)\])https?://[^\s<>]+", r"\1", text)
+    media_urls = [
+        unescape(str(item[key]))
+        for part in parts for item in _items(part.get("attachments"))
+        for key in ("voice_wav_url", "url") if item.get(key)
+    ]
+    for url in [*urls, *media_urls]:
         text = text.replace(url, "").replace(url.replace("&", "&amp;"), "")
     missing = not urls and (
         any(label in text for label in _IMAGE_LABELS)

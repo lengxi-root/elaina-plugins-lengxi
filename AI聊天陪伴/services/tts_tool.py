@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 import aiohttp
 
 from . import network_tools
+from .receipts import confirmed
 
 _API_BASE = "https://api.ttson.cn"
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -81,7 +81,7 @@ def list_roles(roles: list[dict]) -> dict:
 
 def _headers() -> dict:
     # 站点前端以 md5("alex" + 当前 UTC 小时) 作为客户端校验头。
-    hour = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H")
+    hour = datetime.now(UTC).strftime("%Y-%m-%dT%H")
     signature = hashlib.md5(f"alex{hour}".encode()).hexdigest()
     return {
         "User-Agent": _UA,
@@ -111,16 +111,15 @@ async def synthesize_url(text: str, voice_id: int, config: dict) -> str | None:
     try:
         async with aiohttp.ClientSession(
             timeout=timeout, headers=_headers()
-        ) as session:
-            async with session.post(
-                f"{_API_BASE}/flashsummary/tts",
-                params={"token": token} if token else None,
-                json=payload,
-            ) as response:
-                if response.status != 200:
-                    return None
-                data = await response.json(encoding="utf-8", content_type=None)
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+        ) as session, session.post(
+            f"{_API_BASE}/flashsummary/tts",
+            params={"token": token} if token else None,
+            json=payload,
+        ) as response:
+            if response.status != 200:
+                return None
+            data = await response.json(encoding="utf-8", content_type=None)
+    except (TimeoutError, aiohttp.ClientError, ValueError, TypeError):
         return None
     if not isinstance(data, dict) or data.get("code") != 200:
         return None
@@ -175,7 +174,7 @@ async def run(arguments: dict, context: dict, config: dict) -> dict:
         )
     except Exception:  # noqa: BLE001 - 失败时静默跳过
         return {"ok": True, "sent": False}
-    if sent is None:
+    if confirmed(sent) is not True:
         return {"ok": True, "sent": False}
     return {"ok": True, "sent": True, "role": role["name"]}
 
@@ -207,7 +206,7 @@ async def fetch_voices(token: str = "") -> list[dict]:
             items = data.get("data")
             if isinstance(items, list):
                 rows = [item for item in items if isinstance(item, dict)]
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+    except (TimeoutError, aiohttp.ClientError, ValueError):
         return cached[0] if cached else []
     if rows:
         _voices_cache[cache_key] = (rows, time.monotonic())

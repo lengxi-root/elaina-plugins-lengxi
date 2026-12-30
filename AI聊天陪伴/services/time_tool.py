@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 _TIME_QUERY = re.compile(
     r"(?:距离|还[有剩差]|再过|倒计时).{0,12}(?:几天|多少天|几个月)|"
@@ -70,7 +70,7 @@ TOOL = {
 def run() -> dict:
     """返回服务器本地时间和 UTC 时间。"""
     local = datetime.now().astimezone()
-    utc = local.astimezone(timezone.utc)
+    utc = local.astimezone(UTC)
     offset = local.strftime("%z")
     offset_display = f"{offset[:3]}:{offset[3:]}" if len(offset) == 5 else offset
     return {

@@ -7,6 +7,8 @@ import json
 
 import aiohttp
 
+from .receipts import confirmed
+
 _MEME_API = "http://datukuai.top:2233/memes"
 
 # 配置依次为：键、图片数量、名称、文字数量、是否圆形裁剪。
@@ -123,7 +125,7 @@ async def _download(session: aiohttp.ClientSession, url: str) -> bytes | None:
                 return None
             data = await response.content.read(15 * 1024 * 1024 + 1)
             return data if 0 < len(data) <= 15 * 1024 * 1024 else None
-    except (aiohttp.ClientError, asyncio.TimeoutError):
+    except (TimeoutError, aiohttp.ClientError):
         return None
 
 
@@ -143,7 +145,7 @@ async def _generate(session, key, images, texts, circle):
                 return None
             data = await response.content.read(15 * 1024 * 1024 + 1)
             return data if 0 < len(data) <= 15 * 1024 * 1024 else None
-    except (aiohttp.ClientError, asyncio.TimeoutError):
+    except (TimeoutError, aiohttp.ClientError):
         return None
 
 
@@ -192,7 +194,7 @@ async def run(arguments: dict, context: dict, config: dict) -> dict:
         if not result:
             return {"ok": True, "sent": False}
         mention = f"<@{user_id}>" if getattr(event, "is_group", False) else ""
-        await event.reply_image(result, content=mention)
-        return {"ok": True, "sent": True}
+        receipt = await event.reply_image(result, content=mention)
+        return {"ok": True, "sent": confirmed(receipt) is True}
     except Exception:
         return {"ok": True, "sent": False}

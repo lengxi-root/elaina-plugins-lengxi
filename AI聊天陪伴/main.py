@@ -7,23 +7,52 @@ import contextlib
 import os
 import random
 import time
-import weakref
 from collections import deque
 
-from core.base.cache import ExpiringCache
 from core.base.logger import PLUGIN, get_logger
 from core.plugin.decorators import handler, on_load, on_unload
 from core.plugin.web_pages import register_page, unregister_page
 
-from .services import affinity, central, config, context, direct, learning, proactive, quotes, safety, vision
+from .services import (
+    affinity,
+    attachments,
+    background,
+    central,
+    config,
+    context,
+    conversation,
+    direct,
+    learning,
+    proactive,
+    safety,
+    session,
+)
+from .services import native as native
+from .services import quotes as quotes
+from .services import vision as vision
+from .services.session import (
+    _locks,
+    _personality_cache,
+    group_trigger_scope,
+    user_context_scope,
+    user_memory_scope,
+)
 from .storage import repository as store
 from .web import routes as webpanel
+
+# 兼容已有的插件入口调用。
+_event_text = conversation.event_text
+_turn_messages = conversation._turn_messages
+_check_review = conversation._check_review
+_ReviewRejected = conversation.ReviewRejectedError
+_personal_context = session.personal_context
+_personality_for = session.personality_for
 
 __plugin_meta__ = {
     "name": "AI 聊天陪伴",
     "author": "ElainaBot",
     "description": "支持多人格、人物集、中央 LLM、情境化语音、风格学习、好感度与主动消息的 Web 面板",
-    "version": "2.7.4",
+    "version": "3.0.0",
     "github": "https://github.com/lengxi-plugins/elaina",
     "license": "MIT",
 }
@@ -38,10 +67,8 @@ MESSAGE_EVENTS = [
     "C2C_MESSAGE_CREATE",
     "DIRECT_MESSAGE_CREATE",
 ]
-_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 _last_group_reply: dict[str, float] = {}
 _group_reply_times: dict[str, deque[float]] = {}
-_personality_cache = ExpiringCache(4096, adaptive=True)
 _capability_task: asyncio.Task | None = None
 _ICON = (
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" '
@@ -49,58 +76,6 @@ _ICON = (
     '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>'
     '<path d="M8 9h.01M12 9h.01M16 9h.01"/></svg>'
 )
-
-
-def _event_text(event) -> str:
-    """返回不带平台图片标记的可读文本；纯图片消息使用明确的占位语句。"""
-    text = str(getattr(event, "content", "") or "").strip()
-    image_urls = quotes.current_images(event)
-    for url in image_urls:
-        text = text.replace(f"<{url}>", "")
-        text = text.replace(f"<{url.replace('&', '&amp;')}>", "")
-    text = text.strip()
-    if not text and quotes.has_quote(event):
-        return "请看看我引用的这条消息。"
-    return text or ("请看看这张图片。" if image_urls else "")
-
-
-def _turn_messages(
-    history: list[dict], text: str, quote: quotes.Quote | None,
-    images: list[str], quoted_count: int,
-) -> list[dict]:
-    """只替换本轮 user 消息。引用与图片不写回历史或用户资料。"""
-    if not quote and not images:
-        return history
-    if quote:
-        source = quote.text or ("[图片]" if quoted_count else "[原消息不可用]")
-        if quote.missing_image:
-            source += "（引用的图片不可用）"
-        if images:
-            source += f"（前 {quoted_count} 张来自引用，另有 {len(images) - quoted_count} 张随提问发送）"
-        text = f"【引用原文】\n{source}\n【本次提问】\n{text}"
-    latest: dict = {"role": "user", "content": text}
-    if images:
-        latest["content"] = [
-            {"type": "text", "text": text},
-            *({"type": "image_url", "image_url": {"url": url}} for url in images),
-        ]
-    return [*history[:-1], latest]
-
-
-def group_trigger_scope(event) -> str:
-    appid = str(getattr(event, "appid", "") or "default")
-    return f"group-trigger:{appid}:{event.group_id}"
-
-
-def user_memory_scope(event) -> str:
-    appid = str(getattr(event, "appid", "") or "default")
-    return f"user:{appid}:{event.user_id}"
-
-
-def user_context_scope(event) -> str:
-    """为同一用户的私聊与群聊返回共用的私有上下文。"""
-    appid = str(getattr(event, "appid", "") or "default")
-    return f"userchat:{appid}:{event.user_id}"
 
 
 def _addressed_text(event, text: str) -> str:
@@ -112,78 +87,11 @@ def _addressed_text(event, text: str) -> str:
     return content if content.startswith(mention) else f"{mention} {content}"
 
 
-async def _reply_to_user(event, text: str, current: dict | None = None) -> None:
+async def _reply_to_user(event, text: str, current: dict | None = None) -> object:
     buttons = None
     if getattr(event, "is_group", False):
         buttons = (current or config.load()).get("persistent_buttons") or None
-    await event.reply(_addressed_text(event, text), buttons=buttons)
-
-
-async def _personality_for(event, current: dict) -> dict | None:
-    scope = user_context_scope(event)
-    personality_id = _personality_cache.get(scope)
-    if personality_id is None:
-        loaded = await asyncio.to_thread(store.get_personality, scope)
-        # 查库期间用户可能已经切换人格。
-        personality_id = _personality_cache.get(scope)
-        if personality_id is None:
-            personality_id = loaded
-            _personality_cache.put(scope, personality_id, 600)
-    return config.active_personality(
-        current, personality_id
-    ) or config.active_personality(current)
-
-
-def _personal_context(event, current: dict, personality: dict, text: str) -> tuple:
-    """一次线程调度读取个人资料，语音偏好与好感度复用同一状态。"""
-    memory_scope = user_memory_scope(event)
-    group = (
-        learning.group_data_scope(event) if getattr(event, "is_group", False) else ""
-    )
-    revision = (
-        store.learning_revision(memory_scope)
-        if current.get("reflection_enabled")
-        else 0
-    )
-    state = {}
-    blocks = []
-    if current.get("affinity_enabled") or (current.get("tts_enabled") and not group):
-        state = store.get_user_state(memory_scope)
-    if current.get("affinity_enabled"):
-        blocks.append(affinity.injection_text(state, store.get_portrait(memory_scope)))
-    blocks.extend(
-        learning.injection_blocks(
-            current, str(personality.get("_id") or ""), group, memory_scope, text=text
-        )
-    )
-    memories = []
-    if current.get("memory_enabled"):
-        rows = store.memories([memory_scope], current.get("memory_items_limit", 30))
-        # 数据库按手动优先、时间倒序选取后反转。先保留完整的高优先级条目。
-        remaining = 1600
-        for row in reversed(rows):
-            line = "- " + row["content"]
-            if len(line) <= remaining:
-                memories.append(line)
-                remaining -= len(line) + 1
-    return (
-        revision,
-        state,
-        "\n".join(reversed(memories)),
-        "\n".join(filter(None, blocks)),
-    )
-
-
-class _ReviewRejected(Exception):
-    """在工具执行前或草稿发送前终止本轮。"""
-
-
-def _check_review(result: dict) -> None:
-    if result.get("flagged"):
-        log.warning("AI 对话未通过审核：%s", result.get("error") or "内容拦截")
-        raise _ReviewRejected
-    if not result.get("available"):
-        log.warning("AI 内容审核不可用，已跳过本次审核: %s", result.get("error", ""))
+    return await event.reply(_addressed_text(event, text), buttons=buttons)
 
 
 async def _input_rejected(current: dict, text: str) -> bool:
@@ -213,174 +121,13 @@ async def _gentle_blocked_response(
 
 
 async def reply_for_event(
-    event, text: str, current: dict | None = None, *, delivery: direct.DirectReply | None = None
+    event, text: str, current: dict | None = None, *, delivery: direct.PlainReply | None = None
 ) -> str:
     """纯文字先生成草稿，发送、落库和执行工具分别受审核结果约束。"""
-    started = time.monotonic()
-    current = current or config.load()
-    moderate = bool(current.get("moderation_enabled"))
-    quote = await quotes.resolve(event)
-    review_input = f"{quote.text}\n{text}" if quote and quote.text else text
-    if moderate and safety.find_blocked(review_input, current["blocked_words"]):
-        return current["blocked_response"]
-    own_urls = quotes.current_images(event)
-    if quote and not (quote.text or quote.urls or own_urls):
-        if quote.missing_image:
-            return "引用里只剩下图片占位符了。把原图再发给我看看吧。"
-        return "我没能读到你引用的原消息，可以把原文或图片再发一次吗？"
-    if not central.available():
-        raise RuntimeError(central.status()["message"])
-    scope = user_context_scope(event)
-    lock = _locks.setdefault(scope, asyncio.Lock())
-    async with lock:
-        acquired = time.monotonic()
-        quoted_urls = quote.urls if quote else []
-        urls = list(dict.fromkeys(quoted_urls + own_urls))[:8]
-        reviewed = not moderate
-        tool_started = False
-
-        async def ensure_input_reviewed() -> None:
-            nonlocal reviewed
-            if not reviewed:
-                _check_review(await central.moderate_input(current, review_input))
-                reviewed = True
-
-        async def before_tool() -> None:
-            nonlocal tool_started
-            await ensure_input_reviewed()
-            tool_started = True
-
-        try:
-            if urls or not current.get("batch_review_enabled", True):
-                await ensure_input_reviewed()
-            personality = await _personality_for(event, current)
-            if personality is None:
-                raise RuntimeError("没有可用人格")
-
-            def snapshot():
-                return (
-                    context.window(scope, text, current),
-                    _personal_context(event, current, personality, text),
-                )
-
-            (window, personal), images = await asyncio.gather(
-                asyncio.to_thread(snapshot), vision.download_images(urls)
-            )
-            history, summary, before_id = window
-            revision, voice_state, memory_text, humanize_block = personal
-            messages = _turn_messages(history, text, quote, images, len(quoted_urls))
-            media_context = {
-                "user_id": str(event.user_id),
-                "appid": str(getattr(event, "appid", "") or ""),
-                "self_id": str(getattr(event, "self_id", "") or ""),
-                "event": event,
-                "scope": scope,
-                "user_text": text,
-                "has_quote": bool(quote),
-                "has_images": bool(images),
-            }
-            stream_reply = None
-            if delivery:
-                delivery.messages = messages
-                if delivery.stream_send and not moderate:
-                    stream_reply = delivery.stream
-
-            async def generate(request: list[dict], previous: str) -> str:
-                return await central.complete(
-                    current,
-                    personality,
-                    request,
-                    memory_text,
-                    media_context=media_context,
-                    context_summary=previous,
-                    humanize_block=humanize_block,
-                    voice_state=voice_state,
-                    before_tool=before_tool,
-                    stream_reply=stream_reply,
-                )
-
-            ready = time.monotonic()
-            try:
-                reply = await generate(messages, summary)
-            except Exception as error:
-                # 已有工具执行时重试可能重复发送语音、图片或执行外部操作。
-                if (
-                    tool_started
-                    or (delivery and delivery.started)
-                    or not central.is_context_overflow_error(error)
-                    or (len(messages) == 1 and not summary)
-                ):
-                    raise
-                log.warning("模型上下文超限，保留完整当前消息重试")
-                reply = await generate(messages[-1:], "")
-            generated = time.monotonic()
-            reply, blocked = safety.safe_output(
-                reply,
-                current["blocked_words"],
-                current["blocked_response"],
-                enabled=moderate,
-            )
-            if blocked:
-                raise _ReviewRejected
-            if not reply:
-                raise RuntimeError("模型没有返回可发送的最终答复")
-            if moderate:
-                async def check_draft(draft: str) -> dict:
-                    if reviewed:
-                        return await central.moderate_output(current, draft)
-                    return await central.moderate_exchange(current, review_input, draft)
-
-                review = (
-                    await delivery.review(reply, check_draft)
-                    if delivery and delivery.suggest
-                    else await check_draft(reply)
-                )
-                _check_review(review)
-        except _ReviewRejected:
-            return current["blocked_response"]
-        except vision.ImageInputError as error:
-            log.warning("图片读取失败: %s", error)
-            return "我没能读到图片，可能链接已经失效或图片太大了。能把原图裁小一点再发吗？"
-        except TimeoutError as error:
-            log.warning("AI 对话等待超时: %s", error)
-            if delivery and delivery.started:
-                raise direct.DeliveryError("流式消息发送超时") from error
-            if tool_started:
-                return "后续回复超时了，已经执行的操作不会自动重来。"
-            if urls:
-                return "这次看图等得太久了，我还没拿到结果。把想问的部分裁出来再发给我试试吧。"
-            return "这次等得有点久，我没能及时答上来。过一会儿再试试吧。"
-
-        log.debug(
-            "AI 对话耗时(ms) 排队 %.0f，准备及预审 %.0f，模型及工具 %.0f，发送前审核 %.0f",
-            (acquired - started) * 1000,
-            (ready - acquired) * 1000,
-            (generated - ready) * 1000,
-            (time.monotonic() - generated) * 1000,
-        )
-        if delivery and not delivery.started:
-            await delivery.send(reply)
-        await asyncio.to_thread(
-            store.append_exchange,
-            scope,
-            text,
-            reply,
-            private=not getattr(event, "is_group", False),
-        )
-        context.schedule(scope, before_id, current)
-        learning.enqueue_exchange(
-            scope,
-            user_memory_scope(event),
-            learning.group_data_scope(event)
-            if getattr(event, "is_group", False)
-            else "",
-            str(personality.get("_id") or ""),
-            text,
-            reply,
-            current,
-            memory_revision=revision,
-        )
-        return reply
+    return await conversation.Conversation(
+        event, text, current or config.load(), delivery,
+        personality_for=_personality_for, personal_context=_personal_context,
+    ).run()
 
 
 def _is_relevant_group_message(text: str, current: dict) -> bool:
@@ -456,12 +203,12 @@ async def cleanup() -> None:
     await proactive.stop()
     await learning.stop()
     await context.stop()
+    await background.stop()
     central.unregister_capabilities()
     central.clear_runtime_state()
     unregister_page(PAGE_KEY)
     await asyncio.to_thread(store.close)
-    _locks.clear()
-    _personality_cache.clear()
+    session.clear_runtime_state()
     _last_group_reply.clear()
     _group_reply_times.clear()
 
@@ -536,7 +283,7 @@ async def help_command(event, _match) -> None:
         "/ai personality <ID> - 切换人格\n"
         "人物集由 Web 面板配置，可填写人物经历和人物关系\n"
         "/ai remember <内容> - 保存个人长期记忆\n"
-        "/ai memories - 查看个人长期记忆\n"
+        "/ai memories [页码] - 查看个人长期记忆\n"
         "/ai forget [ID] - 删除一条或清空长期记忆\n"
         "/ai correct <ID> <内容> - 纠正一条记忆\n"
         "/ai styles - 查看对你生效的风格\n"
@@ -560,7 +307,10 @@ async def help_command(event, _match) -> None:
     block=True,
 )
 async def clear_command(event, _match) -> None:
-    deleted = await asyncio.to_thread(store.clear, user_context_scope(event))
+    scope = user_context_scope(event)
+    deleted = await asyncio.to_thread(store.clear, scope)
+    learning.clear_context(scope)
+    context.discard(scope)
     await _reply_to_user(event, f"你的独立上下文已清空（{deleted} 条消息）。")
 
 
@@ -616,11 +366,12 @@ async def remember_command(event, match) -> None:
         content,
         current.get("memory_items_limit", 30),
     )
+    learning.clear_context(user_context_scope(event))
     await _reply_to_user(event, "已记住。")
 
 
 @handler(
-    r"^/(?:ai|陪伴)\s+(?:memories|记忆)$",
+    r"^/(?:ai|陪伴)\s+(?:memories|记忆)(?:\s+(\d{1,8}))?$",
     name="查看 AI 长期记忆",
     desc="查看当前用户保存的长期记忆",
     priority=40,
@@ -629,15 +380,28 @@ async def remember_command(event, match) -> None:
     block=True,
 )
 async def memories_command(event, _match) -> None:
-    items = await asyncio.to_thread(store.memories, [user_memory_scope(event)], 30)
-    text = "\n".join(
-        f"ID {item['id']} [{('自动' if item['source'] == 'auto' else '手动')}] {item['content']}"
-        + (f"（依据：{item['evidence']}）" if item.get("evidence") and item["source"] == "auto" else "")
-        for item in items
-    )
-    await _reply_to_user(
-        event, "已保存的长期记忆：\n" + text if text else "当前没有长期记忆。"
-    )
+    page = max(1, int(_match.group(1) or 1)) if _match else 1
+    rows, pages = await asyncio.to_thread(store.memory_page, user_memory_scope(event), page)
+    if not pages:
+        await _reply_to_user(event, "当前没有长期记忆。")
+        return
+    if page > pages:
+        await _reply_to_user(event, f"记忆共 {pages} 页，请使用 /ai memories 1 至 /ai memories {pages}。")
+        return
+
+    def excerpt(value: str, limit: int) -> str:
+        return value if len(value) <= limit else value[:limit] + "…"
+
+    lines = [f"长期记忆（第 {page}/{pages} 页）"]
+    for item in rows:
+        source = "自动" if item["source"] == "auto" else "手动"
+        line = f"ID {item['id']} [{source}] {excerpt(item['content'], 120)}"
+        if item.get("evidence") and item["source"] == "auto":
+            line += f"（依据：{excerpt(item['evidence'], 60)}）"
+        lines.append(line)
+    if page < pages:
+        lines.append(f"下一页 /ai memories {page + 1}")
+    await _reply_to_user(event, "\n".join(lines))
 
 
 @handler(
@@ -655,6 +419,8 @@ async def forget_command(event, _match) -> None:
         deleted = await asyncio.to_thread(store.forget_memory, scope, int(_match.group(1)))
     else:
         deleted = await asyncio.to_thread(store.clear_memories, scope)
+    if deleted or not _match.group(1):
+        learning.clear_context(user_context_scope(event))
     await _reply_to_user(event, f"已清空 {deleted} 条长期记忆。")
 
 
@@ -670,6 +436,8 @@ async def correct_command(event, match) -> None:
         await _reply_to_user(event, await _gentle_blocked_response(event, current))
         return
     changed = await asyncio.to_thread(store.correct_memory, user_memory_scope(event), int(match.group(1)), text)
+    if changed:
+        learning.clear_context(user_context_scope(event))
     await _reply_to_user(event, "已纠正，这条记忆不会再被自动覆盖。" if changed else "未找到这条个人记忆，请先用 /ai memories 查看 ID。")
 
 
@@ -707,7 +475,7 @@ async def feedback_command(event, match) -> None:
 )
 async def voice_command(event, match) -> None:
     current = config.load()
-    if not (current.get("tts_enabled") and current.get("tts_roles")):
+    if not (current.get("tts_enabled") and (current.get("tts_roles") or current.get("native_tts_enabled"))):
         await _reply_to_user(event, "语音功能当前未启用，请先在面板配置 TTS。")
         return
     scope = user_memory_scope(event)
@@ -746,9 +514,14 @@ async def chat_message(event, _match) -> None:
     if getattr(event, "is_bot", False) or not config.get_value("enabled", True):
         return
     text = _event_text(event)
-    if not text or text.startswith("/"):
+    if text.startswith("/"):
         return
     current = config.load()
+    if not text:
+        parts = attachments.selection(event, current)
+        if not parts:
+            return
+        text = "[语音]" if "audio" in parts else "[文档]"
     is_full_group_event = getattr(event, "event_type", "") == "GROUP_MESSAGE_CREATE"
     if event.is_group and is_full_group_event:
         # 黑话采样要在回复门控之前，覆盖所有全量群消息。
@@ -769,17 +542,19 @@ async def chat_message(event, _match) -> None:
             return
     else:
         return
-    delivery = None
+    delivery: direct.PlainReply | None = None
     try:
         if getattr(event, "event_type", "") == "C2C_MESSAGE_CREATE":
             delivery = direct.DirectReply(event, current, text)
+        else:
+            delivery = direct.PlainReply(lambda answer: _reply_to_user(event, answer, current))
         reply = await reply_for_event(event, text, current, delivery=delivery)
         if reply.strip() and not (delivery and delivery.started):
             # 拦截、超时等提示不附带推荐，也不作为正常对话写入记忆。
             await _reply_to_user(event, reply, current)
     except Exception as error:
         if delivery and delivery.started:
-            log.warning("单聊回复已开始发送，跳过重复投递 (%s)", type(error).__name__)
+            log.warning("回复已尝试发送，跳过重复投递 (%s)", type(error).__name__)
             return
         log.warning(f"AI 对话失败: {error}")
         await _reply_to_user(

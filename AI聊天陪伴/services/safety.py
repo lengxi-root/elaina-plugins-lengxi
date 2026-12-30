@@ -17,7 +17,7 @@ def find_blocked(text: str, words: list[str]) -> str:
 
 
 def redact_ips(text: str) -> str:
-    def replace(match: re.Match) -> str:
+    def replace(match: re.Match[str]) -> str:
         candidate = match.group(0)
         try:
             ipaddress.ip_address(candidate)

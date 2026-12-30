@@ -13,6 +13,7 @@ import aiohttp
 
 from . import config as config_store
 from . import network_tools
+from .receipts import confirmed
 
 
 def list_tool(routes: list[dict]) -> dict | None:
@@ -147,7 +148,7 @@ async def _reference_bytes(url: str) -> bytes | None:
                 return None
             data = await response.content.read(_MAX_REFERENCE_BYTES + 1)
             return data if 0 < len(data) <= _MAX_REFERENCE_BYTES else None
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+    except (TimeoutError, aiohttp.ClientError, ValueError):
         return None
 
 
@@ -199,11 +200,15 @@ async def run(
                 candidates = [candidates[int(route_id)]]
             except (IndexError, TypeError, ValueError):
                 return {"ok": True, "sent": False}
+        options = {}
+        if getattr(service, "supports_native_ai", False) is True:
+            options["consumer_plugin"] = "ai_companion"
         result = await service.generate_image(
             prompt,
             candidates=candidates,
             size=config.get("image_size", "1024x1024"),
             reference_image=reference,
+            **options,
         )
         url = str(result.get("url") or "").strip()
         if url:
@@ -215,7 +220,7 @@ async def run(
                 if getattr(event, "is_group", False)
                 else ""
             )
-            await event.reply_image(url, content=mention)
+            receipt = await event.reply_image(url, content=mention)
         else:
             encoded = str(result.get("b64_json") or "").strip()
             if not encoded or len(encoded) > (_MAX_REFERENCE_BYTES * 4 // 3 + 4):
@@ -228,7 +233,7 @@ async def run(
                 if getattr(event, "is_group", False)
                 else ""
             )
-            await event.reply_image(data, content=mention)
-        return {"ok": True, "sent": True}
+            receipt = await event.reply_image(data, content=mention)
+        return {"ok": True, "sent": confirmed(receipt) is True}
     except Exception:  # 媒体生成失败不应干扰用户对话或污染模型上下文。
         return {"ok": True, "sent": False}
