@@ -39,10 +39,7 @@ def greeting_context(text: str, name: str, timestamp: str | None) -> str:
         moment = datetime.fromisoformat(timestamp) if timestamp else datetime.now()
     except (TypeError, ValueError):
         moment = datetime.now()
-    return (
-        f"这边收到问候时是 {moment:%H:%M}。问候和时段明显对不上时，可以顺口打趣。"
-        "不必报时、纠正对方或假定对方刚起床。"
-    )
+    return f"这边收到问候时是 {moment:%H:%M}。"
 
 
 def should_offer(text: str) -> bool:
