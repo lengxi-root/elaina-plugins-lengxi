@@ -5,6 +5,7 @@ reload 会重新执行入口模块 -> 重新从 JSON 读取正则并注册 handl
 """
 
 import asyncio
+import contextlib
 import os
 
 from core.base.logger import PLUGIN, get_logger
@@ -80,10 +81,8 @@ async def stop():
             cur = None
         if task is not cur:  # 避免取消自身
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
     _task = None
 
 

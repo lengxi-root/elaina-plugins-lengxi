@@ -89,7 +89,7 @@ def _log_store() -> _PanelLogStore:
     store = getattr(_ROOT_LOG, "_eb_panel_store", None)
     if store is None:
         store = _PanelLogStore(_PANEL_LOG_MAX)
-        setattr(_ROOT_LOG, "_eb_panel_store", store)
+        vars(_ROOT_LOG)["_eb_panel_store"] = store
     return store
 
 
@@ -211,7 +211,8 @@ def _load_mirror_pref() -> str:
 def _safe(name: str) -> str:
     from web.tools._market.shared import _safe_name
 
-    return _safe_name(name)
+    safe: str = _safe_name(name)
+    return safe
 
 
 # ==================================================================== #
@@ -531,7 +532,8 @@ async def _json(data, status=200):
 
 async def _body(request) -> dict:
     try:
-        return await request.json()
+        body = await request.json()
+        return body if isinstance(body, dict) else {}
     except Exception:
         return {}
 

@@ -1091,7 +1091,7 @@ _HERO_MAP_CACHE: dict[str, Any] = {"map": None, "at": 0.0}
 async def get_hero_name_map(api) -> dict:
     """heroId → 英雄名 (官网 herolist, ename 与营地 heroId 同一套), 缓存 6 小时"""
     if (
-        _HERO_MAP_CACHE["map"] is not None
+        isinstance(_HERO_MAP_CACHE["map"], dict)
         and time.time() - _HERO_MAP_CACHE["at"] < 6 * 3600
     ):
         return _HERO_MAP_CACHE["map"]

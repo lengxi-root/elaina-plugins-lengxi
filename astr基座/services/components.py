@@ -27,6 +27,8 @@ class Plain(_Component):
 
 
 class Image(_Component):
+    file: str | bytes
+    bytes_: bytes
     type = "Image"
 
     def __init__(self, file: str = "", url: str = "", path: str = "", **_):
@@ -37,25 +39,25 @@ class Image(_Component):
         self.path = path or ("" if self.url else file)
 
     @classmethod
-    def fromURL(cls, url: str):
+    def from_url(cls, url: str):
         return cls(file=url, url=url)
 
     @classmethod
-    def fromFileSystem(cls, path: str):
+    def from_file_system(cls, path: str):
         return cls(file=path, path=path)
 
     @classmethod
-    def fromBytes(cls, data: bytes):
+    def from_bytes(cls, data: bytes):
         obj = cls()
-        setattr(obj, "bytes_", data)
-        setattr(obj, "file", data)
+        obj.bytes_ = data
+        obj.file = data
         return obj
 
     @classmethod
-    def fromBase64(cls, data: str):
+    def from_base64(cls, data: str):
         if isinstance(data, str) and data.startswith("base64://"):
             data = data[len("base64://") :]
-        return cls.fromBytes(base64.b64decode(data))
+        return cls.from_bytes(base64.b64decode(data))
 
     def __repr__(self):
         return f"Image(file={self.file!r})"
@@ -90,11 +92,11 @@ class Record(_Component):
         self.file = file or url or path or ""
 
     @classmethod
-    def fromFileSystem(cls, path: str = "", **kw):
+    def from_file_system(cls, path: str = "", **kw):
         return cls(file=path, path=path, **kw)
 
     @classmethod
-    def fromURL(cls, url: str = "", **kw):
+    def from_url(cls, url: str = "", **kw):
         return cls(file=url, url=url, **kw)
 
 
@@ -110,12 +112,22 @@ class Video(_Component):
         self.cover = cover
 
     @classmethod
-    def fromFileSystem(cls, path: str = "", **kw):
+    def from_file_system(cls, path: str = "", **kw):
         return cls(file=path, path=path, **kw)
 
     @classmethod
-    def fromURL(cls, url: str = "", **kw):
+    def from_url(cls, url: str = "", **kw):
         return cls(file=url, url=url, **kw)
+
+
+# 将原始 classmethod 描述符挂到 AstrBot 的公开名称，子类也能正确绑定 cls。
+for _media in (Image, Record, Video):
+    for _alias, _factory in (
+        ("fromURL", "from_url"), ("fromFileSystem", "from_file_system"),
+        ("fromBytes", "from_bytes"), ("fromBase64", "from_base64"),
+    ):
+        if _factory in vars(_media):
+            setattr(_media, _alias, vars(_media)[_factory])
 
 
 class File(_Component):
@@ -206,18 +218,18 @@ class MessageChain:
 
     def file_image(self, file):
         if isinstance(file, bytes):
-            self.chain.append(Image.fromBytes(file))
+            self.chain.append(Image.from_bytes(file))
         elif isinstance(file, str) and file.startswith(("http://", "https://")):
-            self.chain.append(Image.fromURL(file))
+            self.chain.append(Image.from_url(file))
         else:
-            self.chain.append(Image.fromFileSystem(file))
+            self.chain.append(Image.from_file_system(file))
         return self
 
     def image(self, file):
         return self.file_image(file)
 
     def url_image(self, url):
-        self.chain.append(Image.fromURL(url))
+        self.chain.append(Image.from_url(url))
         return self
 
     def at(self, qq=None, name: str = ""):

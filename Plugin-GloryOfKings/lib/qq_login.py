@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -136,9 +137,8 @@ async def _exchange_code(code):
     }
     async with aiohttp.ClientSession(
         timeout=aiohttp.ClientTimeout(total=30)
-    ) as session:
-        async with session.post(YSDK_URL, headers=headers, data=body) as resp:
-            result = await resp.json(content_type=None)
+    ) as session, session.post(YSDK_URL, headers=headers, data=body) as resp:
+        result = await resp.json(content_type=None)
     data = result.get("data") or {}
     if resp.status != 200 or result.get("code") != 0 or data.get("ret") != 0:
         raise LoginError(
@@ -194,9 +194,8 @@ async def _camp_login(tokens):
     }
     async with aiohttp.ClientSession(
         timeout=aiohttp.ClientTimeout(total=30)
-    ) as session:
-        async with session.post(CAMP_LOGIN_URL, headers=headers, data=form) as resp:
-            result = await resp.json(content_type=None)
+    ) as session, session.post(CAMP_LOGIN_URL, headers=headers, data=form) as resp:
+        result = await resp.json(content_type=None)
     data = result.get("data") or {}
     if (
         resp.status != 200
@@ -243,7 +242,7 @@ class QQLoginSession:
         self.qrcode = b""
         self.closed = False
         self._scanned = False
-        self._http = None
+        self._http: aiohttp.ClientSession | None = None
         self._xlogin_url = ""
         self._pt_openlogin_data = ""
 
@@ -368,14 +367,14 @@ class QQLoginSession:
         for start in candidates:
             code = _extract_code(start)
             if code:
-                return code
+                return str(code)
             try:
                 code, hops = await self._walk_redirects(start)
             except Exception as exc:
                 trace.append(f"exc:{type(exc).__name__}")
                 continue
             if code:
-                return code
+                return str(code)
             trace.append(hops)
         # 兜底: 登录态已建立时重放一次轮询, 部分流程会直接给出授权跳转
         try:
@@ -387,7 +386,7 @@ class QQLoginSession:
             if status == 0 and url:
                 code, hops = await self._walk_redirects(url)
                 if code:
-                    return code
+                    return str(code)
                 trace.append("repoll:" + hops)
         except Exception as exc:
             trace.append(f"repoll-exc:{type(exc).__name__}")
@@ -436,10 +435,8 @@ class QQLoginSession:
             return
         self.closed = True
         if self._http is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await self._http.close()
-            except Exception:
-                pass
 
 
 def _js_redirect(body: str) -> str:

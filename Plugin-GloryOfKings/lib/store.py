@@ -139,7 +139,7 @@ class PluginDB:
                     (qq_id, row["camp_id"]),
                 ).fetchone()
                 if ok:
-                    return row["camp_id"]
+                    return str(row["camp_id"])
             first = self._conn.execute(
                 "SELECT camp_id FROM bindings WHERE qq_id=? ORDER BY ord LIMIT 1",
                 (qq_id,),
@@ -159,7 +159,7 @@ class PluginDB:
                 (qq_id, camp_id),
             )
             self._conn.commit()
-        return camp_id
+        return str(camp_id) if camp_id is not None else None
 
     def remove_by_index(self, qq_id: str, index: int) -> str | None:
         """按 1 基序号删除绑定, 返回被删营地ID; 序号无效返回 None。"""
@@ -195,7 +195,7 @@ class PluginDB:
                         "DELETE FROM current_account WHERE qq_id=?", (qq_id,)
                     )
             self._conn.commit()
-        return camp_id
+        return str(camp_id) if camp_id is not None else None
 
     def update_role_name(self, qq_id: str, camp_id: str, role_name: str):
         with self._lock:

@@ -8,6 +8,7 @@ from pathlib import Path
 import aiohttp
 import yaml
 from aiohttp import web
+
 from core.plugin.web_pages import register_page, register_route
 
 from .profiles import editor

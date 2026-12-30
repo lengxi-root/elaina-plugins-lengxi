@@ -33,8 +33,11 @@ _POOL_BASE_HEADERS = {
 }
 
 
-class AuthFailure(Exception):
+class AuthFailureError(Exception):
     """鉴权失效 (token 失效/风控), 上层据此回退登录态账号池。"""
+
+
+AuthFailure = AuthFailureError  # 保留已有异常导入名
 
 
 # ==================== Protobuf 编/解码 (昵称搜索) ====================
@@ -703,14 +706,16 @@ class WzryAPI:
         async with session.get(
             "https://pvp.qq.com/zlkdatasys/heroskinlist.json"
         ) as resp:
-            return await resp.json(content_type=None)
+            items = await resp.json(content_type=None)
+            return items if isinstance(items, list) else []
 
     async def get_pvp_item_list(self) -> list:
         """官网装备表 (item.json, UTF-8): 出装只给 ID, 名字要靠它翻译"""
         try:
             session = await self._get_session()
             async with session.get("https://pvp.qq.com/web201605/js/item.json") as resp:
-                return await resp.json(content_type=None)
+                items = await resp.json(content_type=None)
+                return items if isinstance(items, list) else []
         except Exception:
             return []
 
@@ -752,7 +757,8 @@ class WzryAPI:
             async with session.get(
                 "https://pvp.qq.com/web201605/js/herolist.json"
             ) as resp:
-                return await resp.json(content_type=None)
+                items = await resp.json(content_type=None)
+                return items if isinstance(items, list) else []
         except Exception:
             return []
 

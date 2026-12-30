@@ -1,5 +1,6 @@
 """战绩归档 — 日报/周报/群报的数据层 (移植自 battleArchive.js)。"""
 
+import contextlib
 import json
 import math
 import os
@@ -68,17 +69,15 @@ class BattleArchive:
         if self._cache is not None:
             return self._cache
         try:
-            with open(self._path, "r", encoding="utf-8") as fp:
+            with open(self._path, encoding="utf-8") as fp:
                 data = json.load(fp)
             self._cache = data if isinstance(data, dict) else {}
         except FileNotFoundError:
             self._cache = {}
         except Exception:
             # 归档是 35 天攒出来的, 坏了先挪走留证再按空库继续,
-            try:
+            with contextlib.suppress(OSError):
                 os.replace(self._path, self._path + ".corrupt")
-            except OSError:
-                pass
             self._cache = {}
         return self._cache
 

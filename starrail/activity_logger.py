@@ -76,7 +76,7 @@ class ActivityLogger:
 
     def get_summary(self, count: int = 20) -> str:
         """按时间顺序展示最近的操作，跳过损坏记录和旧版含自定义描述的行。"""
-        recent = deque(maxlen=max(1, min(count, 20)))
+        recent: deque[str] = deque(maxlen=max(1, min(count, 20)))
         with self._lock:
             for path in (self._archive, self._file):
                 try:

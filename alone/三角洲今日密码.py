@@ -4,7 +4,7 @@ __plugin_meta__ = {
     "name": "三角洲今日密码",
     "author": "冷曦",
     "description": "三角洲行动每日密码查询，支持详细地图显示",
-    "version": "1.0.3",
+    "version": "1.0.4",
 }
 
 
@@ -12,10 +12,18 @@ import asyncio
 import json
 import os
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 import aiohttp
-from core.plugin.context import ctx
+
 from core.plugin.decorators import handler, on_unload
+
+if TYPE_CHECKING:
+    from core.plugin.context import PluginContext
+
+    ctx: PluginContext
+else:
+    from core.plugin.context import ctx
 
 _API = "https://i.elaina.vin/api/三角洲/密码/"
 _CONFIG_FILE = "三角洲今日密码.local.yaml"
@@ -71,7 +79,7 @@ def _is_stale(data, ypw):
 
 def _read_sync(path):
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return None
@@ -123,7 +131,7 @@ async def _get_data(event):
         ) as r:
             status = r.status
             body = await r.json(content_type=None) if status == 200 else {}
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+    except (TimeoutError, aiohttp.ClientError, ValueError):
         await event.reply(f"<@{event.user_id}> 获取密码失败，请稍后重试。")
         return None
 

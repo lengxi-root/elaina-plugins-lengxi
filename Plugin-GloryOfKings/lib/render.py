@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import re
@@ -104,7 +105,7 @@ def _inline_css(css_path: str) -> str:
     cached = _CSS_INLINE_CACHE.get(css_path)
     if cached is not None:
         return cached
-    with open(css_path, "r", encoding="utf-8") as f:
+    with open(css_path, encoding="utf-8") as f:
         css = f.read()
     # @font-face: url(../font/x.woff) format("woff"), url(../font/x.ttf) format("truetype")
     css = re.sub(r',\s*url\(\.\./font/[^)]+\)\s*format\(["\']truetype["\']\)', "", css)
@@ -161,13 +162,13 @@ def _resmap() -> dict:
 def _lib() -> str:
     global _lib_cache
     if not _lib_cache:
-        with open(os.path.join(_RES, "template-web.js"), "r", encoding="utf-8") as f:
+        with open(os.path.join(_RES, "template-web.js"), encoding="utf-8") as f:
             _lib_cache = f.read()
     return _lib_cache
 
 
 def _load_template(name: str) -> str:
-    with open(os.path.join(_HTML_DIR, name), "r", encoding="utf-8") as f:
+    with open(os.path.join(_HTML_DIR, name), encoding="utf-8") as f:
         return f.read()
 
 
@@ -472,10 +473,8 @@ async def _screenshot_module(
     try:
         async with _render_sem, pw.new_page(viewport=(1400, 900)) as page:
             await page.set_content(page_html, wait_until="domcontentloaded")
-            try:
+            with contextlib.suppress(Exception):
                 await page.wait_for_function(_READY_JS, timeout=_READY_TIMEOUT_MS)
-            except Exception:
-                pass
             await page.wait_for_timeout(_RENDER_SETTLE_MS)
             # 只截内容根元素 (Gitee/Yunzai 同款 #container||.container||body):
             el = (

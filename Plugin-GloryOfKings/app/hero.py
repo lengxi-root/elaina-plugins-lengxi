@@ -2,7 +2,7 @@
 
 import asyncio
 
-from ..lib import data as D
+from ..lib import data as data_lib
 from ..lib import render
 from ..lib.api import AuthFailure
 from ..lib.handlers import handler
@@ -35,7 +35,7 @@ async def cmd_fight(event, match):
     if not items:
         return await event.reply(f"<@{event.user_id}> 暂未查询到该英雄的战力数据")
 
-    pdata = D.build_hero_power_data(items)
+    pdata = data_lib.build_hero_power_data(items)
     ok = await render.send_html(
         event,
         "HeroFightingCapacit.html",
@@ -122,7 +122,7 @@ async def cmd_my_skins(event, match):
     except Exception:
         return await event.reply(f"<@{event.user_id}> 皮肤墙查询异常，请稍后重试")
 
-    pdata, err = D.build_skin_list_data(skin_info, camp_id)
+    pdata, err = data_lib.build_skin_list_data(skin_info, camp_id)
     if err or pdata is None:
         return await event.reply(f"<@{event.user_id}> ID: {camp_id}, {err}")
 

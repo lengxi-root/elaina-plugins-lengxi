@@ -1,6 +1,7 @@
 """绑定用户的排位/巅峰排行榜数据层 (移植自 rankStore.js)。"""
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -134,13 +135,11 @@ class RankSnapshot:
 
     def read(self) -> dict:
         try:
-            with open(self._path, "r", encoding="utf-8") as fp:
+            with open(self._path, encoding="utf-8") as fp:
                 data = json.load(fp)
         except Exception:
-            try:
+            with contextlib.suppress(OSError):
                 os.replace(self._path, self._path + ".corrupt")
-            except OSError:
-                pass
             data = {}
         return {
             "updatedAt": int((data or {}).get("updatedAt") or 0),

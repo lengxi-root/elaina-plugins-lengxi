@@ -76,7 +76,7 @@ def _to_percent(value) -> str:
 
 async def get_hero_catalog(api) -> dict:
     """官网英雄表 (132 条), 按名字/ename 双索引。英雄关系只给 ename, 靠它翻名字。"""
-    hit = _cache.get("pvp:catalog")
+    hit: dict | None = _cache.get("pvp:catalog")
     if hit:
         return hit
     raw = await api.get_pvp_skin_list()
@@ -106,7 +106,7 @@ async def get_hero_catalog(api) -> dict:
 
 async def get_item_map(api) -> dict:
     """装备 ID -> {name, icon}"""
-    hit = _cache.get("pvp:items")
+    hit: dict | None = _cache.get("pvp:items")
     if hit is not None:
         return hit
     items = await api.get_pvp_item_list()
@@ -415,7 +415,7 @@ def today_str() -> str:
 
 async def get_skin_calendar(api) -> list:
     """皮肤日历: 按上线日期倒序、只保留有日期的条目 (官网皮肤总表自带上线日期)。"""
-    hit = _cache.get("pvp:skinCalendar")
+    hit: list | None = _cache.get("pvp:skinCalendar")
     if hit is not None:
         return hit
     import asyncio

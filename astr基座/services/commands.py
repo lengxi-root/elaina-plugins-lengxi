@@ -319,7 +319,7 @@ class CommandSpec:
         self.names = names  # 展示名 (regex 用方法名)
         self.method_name = method_name
         self.handler_params = handler_params
-        self.pattern = pattern
+        self.pattern: str = pattern
         # 匹配用: 预排序 (长名优先), 避免每条消息重复 sorted
         self.match_names = sorted(names, key=len, reverse=True)
         self.is_subscribe = kind == "command" and _is_subscribe_command(names)

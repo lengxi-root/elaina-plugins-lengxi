@@ -4,7 +4,7 @@ from html import escape as _esc
 
 from core.message.event import INTERACTION_CREATE, MESSAGE_TYPES
 
-from ..lib import data as D
+from ..lib import data as data_lib
 from ..lib import render
 from ..lib.api import AuthFailure
 from ..lib.handlers import handler
@@ -40,7 +40,7 @@ async def _need_id(event, rt) -> str | None:
             buttons=_ID_GUIDE_BTN,
         )
         return None
-    return camp_id
+    return str(camp_id)
 
 
 # ==================== 主页 ====================
@@ -68,7 +68,7 @@ async def cmd_homepage(event, match):
     except Exception:
         return await event.reply(f"<@{event.user_id}> 获取数据失败,请稍后重试")
 
-    pdata, err = D.build_homepage_data(profile)
+    pdata, err = data_lib.build_homepage_data(profile)
     if err or pdata is None:
         return await event.reply(f"<@{event.user_id}> ID: {camp_id}, {err}")
     # 回写角色名到绑定, 便于账号看板展示
@@ -106,7 +106,7 @@ async def _homepage_heroes(rt, camp_id: str, profile: dict, pdata: dict) -> list
             hero_resp = await rt.api.get_profile_hero_list(
                 camp_id, role_id=str(role_id)
             )
-            items = D.build_hero_list_for_homepage(hero_resp)
+            items = data_lib.build_hero_list_for_homepage(hero_resp)
             if items:
                 return items
         except Exception as e:
@@ -177,7 +177,7 @@ async def cmd_battle(event, match):
                 f"<@{event.user_id}> 索引超出范围，当前最多可查询 {len(lst)} 场战绩"
             )
         battle = lst[index - 1]
-        target_role_id = D.parse_target_role_id(battle)
+        target_role_id = data_lib.parse_target_role_id(battle)
         try:
             d = await rt.api.get_battle_detail(
                 camp_id,
@@ -193,7 +193,7 @@ async def cmd_battle(event, match):
             )
         except Exception:
             return await event.reply(f"<@{event.user_id}> 获取单场战绩详情失败")
-        detail, err = D.build_detail_data(d.get("data") or {})
+        detail, err = data_lib.build_detail_data(d.get("data") or {})
         if err or detail is None:
             return await event.reply(f"<@{event.user_id}> {err}")
         ok = await render.send_html(
@@ -208,7 +208,7 @@ async def cmd_battle(event, match):
         return
 
     # 列表
-    ldata = D.build_battle_list_data(battle_list)
+    ldata = data_lib.build_battle_list_data(battle_list)
     caption = f"<@{event.user_id}> 最近 {len(ldata.get('data') or [])} 局战绩"
     if ldata.get("data"):
         caption += "\n点下方数字按钮查看对应单局详情"

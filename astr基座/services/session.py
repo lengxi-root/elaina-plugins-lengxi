@@ -77,7 +77,7 @@ def session_waiter(timeout: float = 60, record_history: bool = False, *_a, **_k)
                         next_event = await asyncio.wait_for(
                             queue.get(), timeout=controller.timeout
                         )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         raise TimeoutError("session_waiter timeout") from None
                     if next_event is None:
                         break

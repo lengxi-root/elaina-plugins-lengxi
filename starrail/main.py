@@ -3,10 +3,11 @@
 import asyncio
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import aiohttp
+
 from core.message.event import C2C_MESSAGE_CREATE, GROUP_AT_MESSAGE_CREATE, GROUP_MESSAGE_CREATE
-from core.plugin.context import ctx
 from core.plugin.decorators import handler
 
 from .activity_logger import ActivityLogger
@@ -16,9 +17,16 @@ from .panel import setup_panel
 from .qq_tasks import TASK_COMMANDS, qq_scope, task_command
 from .sra_client import SRAError, execute, log_count
 
+if TYPE_CHECKING:
+    from core.plugin.context import PluginContext
+
+    ctx: PluginContext
+else:
+    from core.plugin.context import ctx
+
 __plugin_meta__ = {
     'name': '星铁自动化',
-    'version': '1.2.2',
+    'version': '1.2.3',
     'description': '主人群聊、私聊控制云星铁。发送「星铁自动化菜单」查看全部指令。',
     'author': 'MiaoR1Zibing / ElainaBot_v2 移植',
     'license': 'AGPL-3.0-only',

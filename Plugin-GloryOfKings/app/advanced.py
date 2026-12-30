@@ -5,15 +5,15 @@ import json
 import re
 import time
 
-from ..lib import data as D
-from ..lib import hero_list as HL
-from ..lib import hero_tier as HT
-from ..lib import my_hero as MH
-from ..lib import pvp as PVP
-from ..lib import rank as RK
+from ..lib import data as data_lib
+from ..lib import hero_list as hero_list_lib
+from ..lib import hero_tier as hero_tier_lib
+from ..lib import my_hero as my_hero_lib
+from ..lib import pvp as pvp_lib
+from ..lib import rank as rank_lib
 from ..lib import render, requester
-from ..lib import report as R
-from ..lib import skin as SK
+from ..lib import report as report_lib
+from ..lib import skin as skin_lib
 from ..lib.api import AuthFailure
 from ..lib.handlers import handler
 from .query import _AUTH_BUTTONS, _AUTH_TIP
@@ -83,7 +83,7 @@ def _resolve_camp_arg(rt, qq: str, arg: str):
 
 def _scope_word(kind: str, is_prev: bool) -> str:
     if is_prev:
-        return R.resolve_range(kind)["scope_text"]
+        return str(report_lib.resolve_range(kind)["scope_text"])
     return {"daily": "今天", "weekly": "本周", "monthly": "本月"}[kind]
 
 
@@ -111,7 +111,7 @@ async def _battle_report(event, kind: str, arg: str = ""):
     if err:
         return await event.reply(f"<@{event.user_id}> {err}")
 
-    info = R.resolve_range(kind)
+    info = report_lib.resolve_range(kind)
     now_ms = time.time() * 1000
     try:
         collected = await rt.archive.collect_battles(
@@ -128,8 +128,8 @@ async def _battle_report(event, kind: str, arg: str = ""):
             f"<@{event.user_id}> {_scope_word(kind, info['is_prev'])}还没有对局记录"
         )
 
-    hero_map = await R.get_hero_name_map(rt.api)
-    report = R.summarize_report(
+    hero_map = await report_lib.get_hero_name_map(rt.api)
+    report = report_lib.summarize_report(
         collected["battles"],
         from_sec=info["from_sec"],
         to_sec=info["to_sec"],
@@ -140,7 +140,7 @@ async def _battle_report(event, kind: str, arg: str = ""):
         if str(b["camp_id"]) == str(camp) and b.get("role_name"):
             role_name = b["role_name"]
             break
-    view = R.build_report_view(
+    view = report_lib.build_report_view(
         report,
         kind=kind,
         from_sec=info["from_sec"],
@@ -219,9 +219,9 @@ async def _group_report(event, kind: str):
         f"约需 {seconds} 秒, 请稍候..."
     )
 
-    info = R.resolve_range(kind)
+    info = report_lib.resolve_range(kind)
     now_ms = time.time() * 1000
-    hero_map = await R.get_hero_name_map(rt.api)
+    hero_map = await report_lib.get_hero_name_map(rt.api)
     members = []
     truncated = False
     covered_from = 0
@@ -243,7 +243,7 @@ async def _group_report(event, kind: str):
         covered_from = max(covered_from, collected["covered_from"])
         if not collected["battles"]:
             continue
-        report = R.summarize_report(
+        report = report_lib.summarize_report(
             collected["battles"],
             from_sec=info["from_sec"],
             to_sec=info["to_sec"],
@@ -265,8 +265,8 @@ async def _group_report(event, kind: str):
             f"<@{event.user_id}> 本群{_scope_word(kind, info['is_prev'])}还没有人打过对局"
         )
 
-    group = R.summarize_group(members)
-    view = R.build_group_view(
+    group = report_lib.summarize_group(members)
+    view = report_lib.build_group_view(
         group,
         kind=kind,
         from_sec=info["from_sec"],
@@ -360,12 +360,12 @@ async def cmd_skin_missing(event, match):
     conf = [
         x
         for x in (data.get("heroSkinConfList") or {}).values()
-        if isinstance(x, dict) and not SK.is_classic_skin(x)
+        if isinstance(x, dict) and not skin_lib.is_classic_skin(x)
     ]
     if not conf:
         return await event.reply(f"<@{event.user_id}> 营地没返回皮肤配置表, 稍后再试试")
 
-    owned = SK.owned_skin_ids(data.get("heroSkinList"))
+    owned = skin_lib.owned_skin_ids(data.get("heroSkinList"))
     # 展示名: 绑定时缓存的营地昵称优先, 没有退回营地ID
     name = camp
     for b in rt.db.list_bindings(qq):
@@ -374,7 +374,7 @@ async def cmd_skin_missing(event, match):
             break
 
     if hero_name:
-        matched = SK.match_hero(conf, hero_name)
+        matched = skin_lib.match_hero(conf, hero_name)
         if not matched["list"]:
             hint = (
                 f"没找到「{hero_name}」, 你是想查: {'、'.join(matched['candidates'])}"
@@ -382,11 +382,11 @@ async def cmd_skin_missing(event, match):
                 else f"没找到英雄「{hero_name}」, 英雄名要写全, 比如 王者缺皮肤 妲己"
             )
             return await event.reply(f"<@{event.user_id}> {hint}")
-        view = SK.build_hero_view(matched["hero"], matched["list"], owned, name)
-        fallback = SK.render_hero(matched["hero"], matched["list"], owned, name)
+        view = skin_lib.build_hero_view(matched["hero"], matched["list"], owned, name)
+        fallback = skin_lib.render_hero(matched["hero"], matched["list"], owned, name)
     else:
-        view = SK.build_overview_view(conf, owned, data.get("skinCountInfo"), name)
-        fallback = SK.render_overview(conf, owned, data.get("skinCountInfo"), name)
+        view = skin_lib.build_overview_view(conf, owned, data.get("skinCountInfo"), name)
+        fallback = skin_lib.render_overview(conf, owned, data.get("skinCountInfo"), name)
 
     ok = await render.send_html(
         event,
@@ -436,7 +436,7 @@ async def _rank(event, rank_type: str, is_global: bool, force: bool):
     old = rt.rank_snapshot.read()
     fresh = (
         bool(old["updatedAt"])
-        and time.time() * 1000 - old["updatedAt"] < RK.SNAPSHOT_TTL
+        and time.time() * 1000 - old["updatedAt"] < rank_lib.SNAPSHOT_TTL
     )
     need_fetch = force or not fresh or not old["entries"]
     unique = list(dict.fromkeys(camp_ids))
@@ -445,7 +445,7 @@ async def _rank(event, rank_type: str, is_global: bool, force: bool):
             f"<@{event.user_id}> 正在更新 {len(unique)} 个账号的数据, "
             f"约需 {len(unique) * 2} 秒, 请稍候..."
         )
-        snapshot = await RK.collect_rank_data(
+        snapshot = await rank_lib.collect_rank_data(
             rt.api,
             rt.rank_snapshot,
             [(c, owner_map.get(c) or "") for c in unique],
@@ -455,7 +455,7 @@ async def _rank(event, rank_type: str, is_global: bool, force: bool):
         snapshot = {**old, "fromCache": True}
 
     title = f"{'本群' if not is_global else ''}{('巅峰分' if rank_type == 'peak' else '排位')}{'总排' if is_global else '排'}行榜"
-    full = RK.build_rank_list(
+    full = rank_lib.build_rank_list(
         snapshot["entries"], rank_type, camp_ids=camp_ids, owner_map=owner_map
     )
     if not full:
@@ -570,9 +570,9 @@ async def hero_list(event, match):
     )
 
     try:
-        picked = await HL.fetch_season_heroes(rt.api, role_id)
+        picked = await hero_list_lib.fetch_season_heroes(rt.api, role_id)
         if not picked["heroes"]:
-            picked = await HL.fetch_career_heroes(rt.api, camp, role_id)
+            picked = await hero_list_lib.fetch_career_heroes(rt.api, camp, role_id)
     except Exception as e:
         return await event.reply(f"<@{event.user_id}> 查询英雄列表失败: {e}")
     if not picked["heroes"]:
@@ -580,7 +580,7 @@ async def hero_list(event, match):
             f"<@{event.user_id}> 未获取到常用英雄数据, 请前往王者营地开启「陌生人可见」后重试"
         )
 
-    heroes = [await HL.build_hero_card(h) for h in picked["heroes"]]
+    heroes = [await hero_list_lib.build_hero_card(h) for h in picked["heroes"]]
     view = {
         "ydId": str(camp),
         "roleName": role.get("roleName") or str(camp),
@@ -636,7 +636,7 @@ async def hero_guide(event, match):
         )
 
     try:
-        guide = await PVP.get_hero_guide(rt.api, hero_name)
+        guide = await pvp_lib.get_hero_guide(rt.api, hero_name)
     except Exception as e:
         return await event.reply(
             f"<@{event.user_id}> 获取「{hero_name}」的攻略失败: {e}"
@@ -652,8 +652,8 @@ async def hero_guide(event, match):
             "可用内容, 可能官网刚改版, 请稍后再试"
         )
 
-    camp_build = await PVP.get_camp_build(rt.api, guide["hero"]["ename"])
-    view = PVP.build_guide_view(guide, camp_build)
+    camp_build = await pvp_lib.get_camp_build(rt.api, guide["hero"]["ename"])
+    view = pvp_lib.build_guide_view(guide, camp_build)
     ok = await render.send_html(
         event,
         "HeroGuide.html",
@@ -662,7 +662,7 @@ async def hero_guide(event, match):
         name_hint="hero-guide",
     )
     if not ok:
-        await event.reply(f"<@{event.user_id}> {PVP.render_guide_text(view)}")
+        await event.reply(f"<@{event.user_id}> {pvp_lib.render_guide_text(view)}")
 
 
 @handler(
@@ -675,7 +675,7 @@ async def hero_tier(event, match):
     rt = _rt()
     if not rt:
         return
-    filters = HT.parse_filter((match.group(1) or "").strip())
+    filters = hero_tier_lib.parse_filter((match.group(1) or "").strip())
     try:
         res = await rt.api.get_rank_list(
             segment=filters["segment"], position=filters["position"]
@@ -686,7 +686,7 @@ async def hero_tier(event, match):
         return await event.reply(
             f"<@{event.user_id}> 未获取到英雄梯度榜数据, 请稍后再试"
         )
-    view = HT.build_view(res, filters["segment"], filters["position"])
+    view = hero_tier_lib.build_view(res, filters["segment"], filters["position"])
     ok = await render.send_html(
         event,
         "HeroTierList.html",
@@ -723,7 +723,7 @@ async def medal(event, match):
             continue
         if len(tok) >= 5:
             camp = tok
-        elif int(tok) <= MH.MAX_SCAN and scan is None:
+        elif int(tok) <= my_hero_lib.MAX_SCAN and scan is None:
             scan = int(tok)
         elif index is None:
             index = int(tok)
@@ -731,7 +731,7 @@ async def medal(event, match):
         camp, err = _resolve_camp_arg(rt, qq, str(index * 100000) if index else "")
         if err:
             return await event.reply(f"<@{event.user_id}> {err}")
-    scan = min(max(scan or MH.SCAN_COUNT, 1), MH.MAX_SCAN)
+    scan = min(max(scan or my_hero_lib.SCAN_COUNT, 1), my_hero_lib.MAX_SCAN)
 
     try:
         profile = await rt.api.get_profile(camp)
@@ -752,7 +752,7 @@ async def medal(event, match):
         played = [
             h
             for h in ((hero_res or {}).get("data") or {}).get("heroList") or []
-            if MH._int(h.get("playNum")) > 0
+            if my_hero_lib._int(h.get("playNum")) > 0
         ]
     except Exception as e:
         return await event.reply(f"<@{event.user_id}> 称号墙查询失败: {e}")
@@ -768,16 +768,16 @@ async def medal(event, match):
     # 战力降序: 称号是战力榜, 从最高的开始扫才不会漏
     picked = sorted(
         played,
-        key=lambda h: (-MH._int(h.get("heroFightPower")), -MH._int(h.get("playNum"))),
+        key=lambda h: (-my_hero_lib._int(h.get("heroFightPower")), -my_hero_lib._int(h.get("playNum"))),
     )[:scan]
-    pending = MH.pending_medal_count(role_id, picked)
+    pending = my_hero_lib.pending_medal_count(role_id, picked)
     if pending > 3:
         await event.reply(
             f"<@{event.user_id}> 正在逐英雄查称号（战力最高的 {len(picked)} 个）, "
             f"大约 {max(3, int(pending * 1.3))} 秒..."
         )
 
-    medals = await MH.fetch_hero_medals(
+    medals = await my_hero_lib.fetch_hero_medals(
         rt.api,
         role_id,
         picked,
@@ -787,7 +787,7 @@ async def medal(event, match):
         },
     )
     name = str(role.get("roleName") or "").strip() or str(camp)
-    view = MH.build_wall_view(name, picked, medals, len(picked), len(played))
+    view = my_hero_lib.build_wall_view(name, picked, medals, len(picked), len(played))
     ok = await render.send_html(
         event,
         "HeroMedalWall.html",
@@ -798,7 +798,7 @@ async def medal(event, match):
     if not ok:
         await event.reply(
             f"<@{event.user_id}> "
-            + MH.render_wall_text(name, picked, medals, len(picked), len(played))
+            + my_hero_lib.render_wall_text(name, picked, medals, len(picked), len(played))
         )
 
 
@@ -814,21 +814,21 @@ async def my_heroes(event, match):
         return
     qq = str(event.user_id)
     arg = (match.group(1) or "").strip()
-    camp, limit = "", MH.SHOW_COUNT
+    camp, limit = "", my_hero_lib.SHOW_COUNT
     for tok in re.split(r"[\s,，、]+", arg):
         if not tok.isdigit():
             continue
         if len(tok) >= 5:
             camp = tok
         else:
-            limit = min(max(int(tok), 1), MH.MAX_COUNT)
+            limit = min(max(int(tok), 1), my_hero_lib.MAX_COUNT)
     if not camp:
         camp, err = _resolve_camp_arg(rt, qq, "")
         if err:
             return await event.reply(f"<@{event.user_id}> {err}")
 
     try:
-        view = await MH.build_my_hero_view(rt.api, camp, limit=limit)
+        view = await my_hero_lib.build_my_hero_view(rt.api, camp, limit=limit)
     except Exception as e:
         return await event.reply(f"<@{event.user_id}> 我的英雄查询失败: {e}")
     if not view:
@@ -870,7 +870,7 @@ async def trends(event, match):
         )
         role = (profile_data or {}).get("targetRoleId") or "0"
         raw = await rt.api.get_fight_data(role, game_battle_type=3)
-        data = D.build_rank_trend_view(raw, p)
+        data = data_lib.build_rank_trend_view(raw, p)
     except Exception as e:
         return await _reply(event, "排位/分数趋势不可用", str(e))
     await _render_or_reply(event, "RankTrend.html", "排位/分数趋势", data, "rank-trend")
@@ -902,7 +902,7 @@ async def peak(event, match):
             season_data = await rt.api.get_season_page(role)
         except Exception:
             season_data = {}
-        data = D.build_peak_view(results, season_data, p)
+        data = data_lib.build_peak_view(results, season_data, p)
     except Exception as e:
         return await _reply(event, "巅峰赛数据不可用", str(e))
     await _render_or_reply(event, "PeakPerformance.html", "巅峰赛数据", data, "peak")
@@ -923,7 +923,7 @@ async def season(event, match):
         )
         role = (profile_data or {}).get("targetRoleId") or "0"
         raw = await rt.api.get_season_page(role)
-        data = D.build_season_view(raw, p)
+        data = data_lib.build_season_view(raw, p)
     except Exception as e:
         return await _reply(event, "赛季页面不可用", str(e))
     await _render_or_reply(event, "SeasonPage.html", "赛季页面", data, "season")
@@ -982,7 +982,7 @@ async def who(event, match):
     for camp, name in targets:
         state = None
         try:
-            state = D.online_state(await rt.api.get_profile(camp))
+            state = data_lib.online_state(await rt.api.get_profile(camp))
         except Exception:
             failed += 1
         if state == 2:
@@ -1016,7 +1016,7 @@ async def skin_news(event, match):
     if not rt:
         return
     try:
-        view = await PVP.build_skin_news_view(rt.api)
+        view = await pvp_lib.build_skin_news_view(rt.api)
     except Exception as e:
         return await event.reply(f"<@{event.user_id}> 获取皮肤上新数据失败: {e}")
     if not (view["todayList"] or view["upcoming"] or view["recent"]):

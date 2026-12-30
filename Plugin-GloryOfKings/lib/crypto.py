@@ -48,7 +48,7 @@ def _normalize_key(key: bytes) -> list:
     return words
 
 
-def _mx(s, y, z, p, e, key) -> int:
+def _mx(s: int, y: int, z: int, p: int, e: int, key: list[int]) -> int:
     return (
         (((z >> 5) ^ (y << 2)) + ((y >> 3) ^ (z << 4)))
         ^ ((s ^ y) + (key[(p & 3) ^ e] ^ z))
@@ -184,6 +184,7 @@ def decode_encode_res(encode_res_b64: str, n: int, e: int) -> dict:
         return {}
     try:
         plain = rsa_public_decrypt(base64.b64decode(encode_res_b64), n, e)
-        return json.loads(plain.decode("utf-8"))
+        decoded: dict = json.loads(plain.decode("utf-8"))
+        return decoded
     except Exception:
         return {}

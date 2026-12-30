@@ -1,9 +1,10 @@
 """战绩订阅推送 — 群内订阅营地ID, 有新对局自动推送 (渲染战绩列表图)"""
 
 import asyncio
+import contextlib
 import time
 
-from ..lib import data as D
+from ..lib import data as data_lib
 from ..lib import render, requester
 from ..lib.api import AuthFailure
 from ..lib.handlers import handler
@@ -281,10 +282,8 @@ class PushScheduler:
             if not task:
                 continue
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-            except (asyncio.CancelledError, Exception):
-                pass
             setattr(self, attr, None)
 
     async def _loop(self):
@@ -292,7 +291,7 @@ class PushScheduler:
         try:
             await asyncio.wait_for(self._stop.wait(), timeout=_INITIAL_DELAY)
             return
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         except asyncio.CancelledError:
             return
@@ -310,7 +309,7 @@ class PushScheduler:
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=delay)
                 return
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             except asyncio.CancelledError:
                 return
@@ -354,10 +353,8 @@ class PushScheduler:
         if not lst:
             return
         # 顺手归档, 喂日报/周报/群报: 轮询反复拉第一页, 靠归档按 gameSeq 幂等去重攒库
-        try:
+        with contextlib.suppress(Exception):
             self._rt.archive.archive_battles(camp_id, lst)
-        except Exception:
-            pass
         newest_id = _battle_id(lst[0])
         if not newest_id:
             return
@@ -427,7 +424,7 @@ class PushScheduler:
 
         subset = dict(battle_list)
         subset["list"] = new_battles[:_MAX_NEW]
-        ldata = D.build_battle_list_data(subset)
+        ldata = data_lib.build_battle_list_data(subset)
         caption = (
             f"王者荣耀战绩更新\n{name} 有 {len(new_battles)} 场新对局"
             if len(new_battles) > 1
@@ -449,7 +446,7 @@ class PushScheduler:
     async def _fetch_detail(self, camp_id: str, battle: dict):
         """拉单局详情并转成模板数据; 任一步失败返回 None。"""
         try:
-            target_role_id = D.parse_target_role_id(battle)
+            target_role_id = data_lib.parse_target_role_id(battle)
             resp = await self._rt.api.get_battle_detail(
                 camp_id,
                 battle.get("battleType"),
@@ -458,7 +455,7 @@ class PushScheduler:
                 target_role_id,
                 battle.get("gameSeq"),
             )
-            detail, err = D.build_detail_data((resp or {}).get("data") or {})
+            detail, err = data_lib.build_detail_data((resp or {}).get("data") or {})
             return detail if not err else None
         except Exception:
             return None
@@ -470,7 +467,7 @@ class PushScheduler:
         try:
             await asyncio.wait_for(self._stop.wait(), timeout=_INITIAL_DELAY)
             return
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         except asyncio.CancelledError:
             return
@@ -485,7 +482,7 @@ class PushScheduler:
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=_PLAY_INTERVAL)
                 return
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             except asyncio.CancelledError:
                 return
@@ -502,10 +499,8 @@ class PushScheduler:
         for gid, subs in by_group.items():
             if self._stop.is_set():
                 return
-            try:
+            with contextlib.suppress(Exception):
                 await self._check_play_group(gid, subs)
-            except Exception:
-                pass
 
     def _play_targets(self, gid: str, subs: list) -> dict:
         """本群要盯的账号 {营地ID: 展示名}: 指定ID + ('*' 行 → 本群全部订阅账号)。"""
@@ -555,7 +550,7 @@ class PushScheduler:
             state = None
             try:
                 with requester.scoped(subscriber):
-                    state = D.online_state(await self._rt.api.get_profile(camp))
+                    state = data_lib.online_state(await self._rt.api.get_profile(camp))
             except Exception:
                 state = None
             if state is not None:

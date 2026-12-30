@@ -87,7 +87,8 @@ class AstrMessageEvent:
         return self._message_obj
 
     def get_messages(self) -> list:
-        return self.message_obj.message
+        messages: list = self.message_obj.message
+        return messages
 
     def get_session_id(self) -> str:
         return self.session_id
@@ -450,7 +451,7 @@ class Context:
         provider = await self.get_using_provider_async(umo)
         if provider is None:
             raise RuntimeError("AI LLM 模块未安装、未启用或没有可用接口")
-        return provider.meta().id
+        return str(provider.meta().id)
 
     async def llm_generate(
         self,

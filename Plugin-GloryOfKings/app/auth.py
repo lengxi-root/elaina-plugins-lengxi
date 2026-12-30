@@ -1,12 +1,13 @@
 """登录态账号池 / 微信扫码登录 (Phase 2)"""
 
 import asyncio
+import contextlib
 import time
 
 from core.message.event import INTERACTION_CREATE, MESSAGE_TYPES
 
-from ..lib import auth as A
-from ..lib import qq_login as QQ
+from ..lib import auth as auth_lib
+from ..lib import qq_login as qq_login_lib
 from ..lib import render
 from ..lib.handlers import handler
 
@@ -85,7 +86,7 @@ async def _start_login(event, *, is_global: bool):
 
 async def _send_login_code(event, qq, is_global):
     try:
-        session_info = await A.create_login_session()
+        session_info = await auth_lib.create_login_session()
     except Exception:
         await event.reply(f"<@{event.user_id}> 获取登录二维码失败, 请稍后重试")
         return
@@ -110,8 +111,8 @@ async def _send_login_code(event, qq, is_global):
 async def _poll_and_finish(event, sender, qq, session_info, is_global):
     rt = _get_runtime()
     try:
-        result = await A.wait_for_login(session_info, timeout_s=120)
-    except A.LoginError as e:
+        result = await auth_lib.wait_for_login(session_info, timeout_s=120)
+    except auth_lib.LoginError as e:
         await _safe_reply(sender, event, f"<@{qq}> 扫码登录失败: {e}")
         return
     except Exception:
@@ -147,10 +148,8 @@ async def _poll_and_finish(event, sender, qq, session_info, is_global):
 
 
 async def _safe_reply(sender, event, content, buttons=None):
-    try:
+    with contextlib.suppress(Exception):
         await sender.reply(event, content, buttons=buttons)
-    except Exception:
-        pass
 
 
 @handler(
@@ -183,10 +182,10 @@ async def _start_qq_login(event, *, is_global: bool):
         )
     _qq_sessions[qq] = None
     try:
-        session = await QQ.create_login_session()
+        session = await qq_login_lib.create_login_session()
     except BaseException as exc:
         _qq_sessions.pop(qq, None)
-        if isinstance(exc, QQ.LoginError):
+        if isinstance(exc, qq_login_lib.LoginError):
             return await event.reply(f"<@{qq}> {exc}")
         if isinstance(exc, Exception):
             return await event.reply(f"<@{qq}> 获取 QQ 登录二维码失败: {exc}")
@@ -215,13 +214,11 @@ async def _start_qq_login(event, *, is_global: bool):
 async def _poll_qq_login(event, session, qq: str, is_global: bool):
     async def on_status(status):
         if status == "scanned":
-            try:
+            with contextlib.suppress(Exception):
                 await event.reply(f"<@{qq}> 已扫码, 请在手机 QQ 上确认授权")
-            except Exception:
-                pass
 
     try:
-        result = await QQ.wait_for_login(session, timeout_s=180, on_status=on_status)
+        result = await qq_login_lib.wait_for_login(session, timeout_s=180, on_status=on_status)
         account = result["account"]
         if is_global:
             saved = _get_runtime().auth.upsert_global_account(account)
@@ -237,7 +234,7 @@ async def _poll_qq_login(event, session, qq: str, is_global: bool):
             await event.reply(
                 f"<@{qq}> QQ 登录成功\n营地: {saved.get('nickname') or saved.get('userId')} ({_mask(saved.get('userId'))})\n已绑定当前营地ID"
             )
-    except QQ.LoginError as exc:
+    except qq_login_lib.LoginError as exc:
         await event.reply(f"<@{qq}> QQ 扫码登录失败: {exc}")
     except Exception as exc:
         await event.reply(f"<@{qq}> QQ 登录异常: {exc}")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 from dataclasses import dataclass, field
 from enum import Enum
@@ -366,10 +367,7 @@ def _tools(func_tool) -> tuple[list[dict], dict[str, Any]]:
     schema_builder = getattr(func_tool, "openai_schema", None)
     if not callable(schema_builder):
         schema_builder = getattr(func_tool, "get_func_desc_openai_style", None)
-    if callable(schema_builder):
-        schemas = schema_builder()
-    else:
-        schemas = ToolSet(values).openai_schema()
+    schemas = schema_builder() if callable(schema_builder) else ToolSet(values).openai_schema()
     return list(schemas or []), handlers
 
 
@@ -388,10 +386,8 @@ async def _call_tool(tool, arguments: dict, *, event=None, context=None):
     if callable(handler):
         kwargs = dict(arguments)
         parameters: dict[str, Any] = {}
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             parameters = dict(inspect.signature(handler).parameters)
-        except (TypeError, ValueError):
-            pass
         if event is not None and "event" in parameters:
             kwargs.setdefault("event", event)
         if context is not None and "context" in parameters:

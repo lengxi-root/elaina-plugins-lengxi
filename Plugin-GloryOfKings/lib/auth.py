@@ -137,7 +137,7 @@ class AuthStore:
 
     def _load(self) -> dict:
         try:
-            with open(self._path, "r", encoding="utf-8") as f:
+            with open(self._path, encoding="utf-8") as f:
                 data = json.load(f)
             if not isinstance(data, dict):
                 raise ValueError
@@ -259,7 +259,8 @@ class AuthStore:
             nxt.setdefault("lastLoginAt", _now_iso())
             self._pool["accounts"][uid] = nxt
             self._save()
-            return json.loads(json.dumps(nxt))
+            snapshot: dict = json.loads(json.dumps(nxt))
+            return snapshot
 
     def upsert_global_account(self, account: dict) -> dict:
         account = dict(account)
@@ -300,7 +301,7 @@ class AuthStore:
             acc["lastAuthErrorAt"] = _now_iso()
             acc["lastAuthErrorMessage"] = _s(message)
             self._save()
-            result = json.loads(json.dumps(acc))
+            result: dict = json.loads(json.dumps(acc))
             result["newlyInvalid"] = newly
             return result
 
@@ -318,7 +319,8 @@ class AuthStore:
             acc["lastAuthErrorMessage"] = ""
             acc["lastSuccessAt"] = _now_iso()
             self._save()
-            return json.loads(json.dumps(acc))
+            snapshot: dict = json.loads(json.dumps(acc))
+            return snapshot
 
     def clear_invalid_accounts(self) -> dict:
         """移除失效非全局账号, 失效全局账号仅跳过保留。"""
@@ -391,7 +393,7 @@ def _build_special_encode_param() -> str:
     )
 
 
-async def _request_json(session, url, *, method="GET", headers=None, data=None):
+async def _request_json(session, url, *, method="GET", headers=None, data=None) -> tuple[int, dict, str]:
     async with session.request(method, url, headers=headers or {}, data=data) as resp:
         text = await resp.text()
         try:
@@ -411,7 +413,7 @@ async def _fetch_sdk_ticket(session, x_log_uid: str) -> str:
     ticket = (payload.get("data") or {}).get("sdkTicket")
     if status != 200 or payload.get("returnCode") != 0 or not ticket:
         raise LoginError(f"获取登录 SDK Ticket 失败: {text[:200]}")
-    return ticket
+    return str(ticket)
 
 
 async def _fetch_qr_code(session, ticket: str) -> dict:

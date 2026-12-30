@@ -439,6 +439,7 @@ class DiffRenderer:
         if renderer is None:
             raise RuntimeError("请安装并启用 renderer 模块，差异图片将自动重试")
         failures = []
+        images: list[tuple[bytes, int, int]]
         for backend in (
             ("pil", "playwright") if self.backend == "auto" else (self.backend,)
         ):

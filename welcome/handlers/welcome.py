@@ -24,9 +24,12 @@ import os
 import sqlite3
 import threading
 import time
-from datetime import datetime
+from collections.abc import Callable
+from datetime import date, datetime
+from typing import TypeVar
 
 from aiohttp import web
+
 from core.base.logger import PLUGIN, get_logger, report_error
 from core.plugin.decorators import handler, on_load, on_unload
 from core.plugin.web_pages import register_page, register_route, unregister_page
@@ -163,7 +166,10 @@ def _ensure_db() -> sqlite3.Connection:
     return _conn
 
 
-async def _wait_db(call):
+_T = TypeVar("_T")
+
+
+async def _wait_db(call: Callable[[], _T]) -> _T:
     task = asyncio.create_task(asyncio.to_thread(call))
     try:
         return await asyncio.shield(task)
@@ -173,10 +179,10 @@ async def _wait_db(call):
         raise
 
 
-async def _run_db(func, *args):
+async def _run_db(func: Callable[..., _T], *args) -> _T:
     """串行写入共享连接，每次调用在一个事务中提交。"""
 
-    def call():
+    def call() -> _T:
         with _db_thread_lock:
             conn = _ensure_db()
             with conn:
@@ -186,10 +192,10 @@ async def _run_db(func, *args):
         return await _wait_db(call)
 
 
-async def _run_read(func, *args):
+async def _run_read(func: Callable[..., _T], *args) -> _T:
     """使用独立读快照，历史记录查询不再持有发送所需的写锁。"""
 
-    def call():
+    def call() -> _T:
         if _conn is None:
             with _db_thread_lock:
                 _ensure_db()
@@ -212,7 +218,7 @@ def _fetch_all(conn, query: str, params=()):
     return conn.execute(query, params).fetchall()
 
 
-def _execute(conn, query: str, params=()) -> int:
+def _execute(conn: sqlite3.Connection, query: str, params=()) -> int:
     cursor = conn.execute(query, params)
     return cursor.rowcount
 
@@ -228,7 +234,7 @@ async def _get_cfg(key: str, default: str = "") -> str:
     row = await _run_read(_fetch_one, "SELECT value FROM config WHERE key=?", (key,))
     if row is None:
         return _DEFAULT_CONFIG.get(key, default)
-    return row["value"]
+    return str(row["value"])
 
 
 async def _set_cfg(key: str, value: str) -> None:
@@ -300,7 +306,7 @@ async def _list_pending(limit: int = PAGE_SIZE, offset: int = 0) -> list:
 
 async def _count_pending() -> int:
     row = await _run_read(_fetch_one, "SELECT COUNT(*) AS c FROM pending_groups")
-    return row["c"]
+    return int(row["c"])
 
 
 def _sync_pending_batch_sync(conn, items: dict) -> tuple[int, int]:
@@ -412,7 +418,7 @@ async def _list_whitelist(limit: int = PAGE_SIZE, offset: int = 0) -> list:
 
 async def _count_whitelist() -> int:
     row = await _run_read(_fetch_one, "SELECT COUNT(*) AS c FROM whitelist_groups")
-    return row["c"]
+    return int(row["c"])
 
 
 # ---- disabled groups (群管理/群主关闭欢迎) ----
@@ -454,7 +460,7 @@ async def _list_disabled(limit: int = PAGE_SIZE, offset: int = 0) -> list:
 
 async def _count_disabled() -> int:
     row = await _run_read(_fetch_one, "SELECT COUNT(*) AS c FROM disabled_groups")
-    return row["c"]
+    return int(row["c"])
 
 
 # ---- 每群每日计数 (欢迎模式下按群独立计数) ----
@@ -519,7 +525,7 @@ def _sender_for_group(group_id: str):
     return None
 
 
-def _is_inactive(last_active: str, days: int, today) -> bool:
+def _is_inactive(last_active: str, days: int, today: date) -> bool:
     """无 last_active (老群) 默认按「3 天内没发言」处理。"""
     if not last_active:
         return True
@@ -644,7 +650,7 @@ def _get_group_member_ids(group_id: str, limit: int = 3) -> list[str]:
     """获取指定群的成员 ID (最多 limit 个, 排除机器人); 存储细节由框架接口封装。"""
     for ls in _iter_log_services():
         try:
-            ids = ls.group_member_ids_sync(group_id, limit=limit)
+            ids: list[str] = ls.group_member_ids_sync(group_id, limit=limit)
         except Exception:
             continue
         if ids:

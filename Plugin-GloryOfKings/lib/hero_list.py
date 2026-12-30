@@ -170,10 +170,9 @@ async def _probe_image(url: str, timeout: float = 6.0) -> bool:
     try:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=timeout)
-        ) as session:
-            async with session.get(url) as resp:
-                ctype = (resp.headers.get("Content-Type") or "").split(";", 1)[0]
-                return resp.status == 200 and ctype.startswith("image/")
+        ) as session, session.get(url) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").split(";", 1)[0]
+            return resp.status == 200 and ctype.startswith("image/")
     except Exception:
         return False
 
