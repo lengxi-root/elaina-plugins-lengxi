@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import time
+from collections import defaultdict, deque
 
 from core.base.logger import PLUGIN, get_logger
 
@@ -31,10 +32,45 @@ def _new_job_status(mode, *, queued=False):
         "message": "推送任务已进入后台队列" if queued else "",
         "_started_at": time.monotonic() if queued else 0.0,
         "_finished_at": 0.0,
+        "_first_send_at": 0.0,
+        "_last_send_at": 0.0,
+        "_attempts": 0,
     }
 
 
+class _SendPacer:
+    """按目标频率均匀启动请求，并以实际启动时间限制任一滑动窗口内的发送量。"""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.starts: deque[float] = deque(
+            maxlen=max(limit.maximum for limit in store.RATE_LIMITS.values())
+        )
+        self.scheduled_at = 0.0
+
+    async def acquire(self, bot, mode, send_rate, target_id=None) -> float | None:
+        period = store.RATE_LIMITS[mode].period_seconds
+        spacing = period / send_rate
+        async with self.lock:
+            due = 0.0
+            if self.starts:
+                due = self.scheduled_at + spacing
+                if len(self.starts) >= send_rate:
+                    due = max(due, self.starts[-send_rate] + period)
+                while (delay := due - time.perf_counter()) > 0:
+                    await asyncio.sleep(delay)
+            # 试发可指定列表外的目标，批量推送则在排队结束后复核权限。
+            if target_id is not None and not await _still_eligible(bot, mode, target_id):
+                return None
+            now = time.perf_counter()
+            # 高频发送时抵消定时器的小幅延迟，明显卡顿后从当前时刻重新排期。
+            self.scheduled_at = due if spacing < 1 and now - due < spacing / 2 else now
+            self.starts.append(now)
+            return now
+
+
 _push_locks = {mode: asyncio.Lock() for mode in _MODES}
+_send_pacers = defaultdict(_SendPacer)
 _job_tasks: dict[str, asyncio.Task | None] = {mode: None for mode in _MODES}
 _job_status = {mode: _new_job_status(mode) for mode in _MODES}
 _stopping_modes: set[str] = set()
@@ -107,52 +143,57 @@ def _require_table(service, table, required):
     return columns
 
 
-def get_full_access_groups(appid=""):
-    """读取当前框架中允许主动消息且仍在群内的群。保留旧函数名兼容指令。"""
-    bot = _get_bot(appid)
-    if bot is None:
-        return []
-    try:
+def _target_sql(service, mode):
+    """面板统计和实际群发共用同一套目标过滤条件，兼容旧版单列好友表。"""
+    if mode == "group":
         _require_table(
-            bot.log_service,
+            service,
             "groups_users",
             ("group_id", "in_group", "allow_proactive_msg"),
         )
-        rows = bot.log_service.query_data(
-            "SELECT group_id FROM groups_users "
-            "WHERE allow_proactive_msg=1 AND in_group=1 AND group_id!='' "
-            "UNION ALL SELECT '' ORDER BY group_id"
+        return (
+            "SELECT group_id AS target_id FROM groups_users "
+            "WHERE allow_proactive_msg=1 AND in_group=1 AND group_id!=''"
         )
-        if not rows:
-            raise RuntimeError("框架群数据查询失败")
-        return [str(row["group_id"]) for row in rows if row.get("group_id")]
-    except Exception as e:
-        raise RuntimeError(f"读取主动推送群失败: {e}") from e
+    columns = _require_table(service, "members", ("user_id",))
+    condition = " AND allow_proactive_msg=1" if "allow_proactive_msg" in columns else ""
+    return "SELECT user_id AS target_id FROM members WHERE user_id!=''" + condition
 
 
-def get_private_users(appid=""):
-    """读取当前机器人可接收推送的好友，兼容旧版单列好友表。"""
+def get_targets(mode, appid=""):
     bot = _get_bot(appid)
     if bot is None:
         return []
     try:
-        columns = _require_table(bot.log_service, "members", ("user_id",))
-        condition = "AND allow_proactive_msg=1 " if "allow_proactive_msg" in columns else ""
+        sql = _target_sql(bot.log_service, mode)
         rows = bot.log_service.query_data(
-            f"SELECT user_id FROM members WHERE user_id!='' {condition}"
-            "UNION ALL SELECT '' ORDER BY user_id"
+            sql + " UNION ALL SELECT '' ORDER BY target_id"
         )
         if not rows:
-            raise RuntimeError("框架私聊用户数据查询失败")
-        return [row["user_id"] for row in rows if row.get("user_id")]
+            raise RuntimeError("框架目标数据查询失败")
+        return [str(row["target_id"]) for row in rows if row.get("target_id")]
     except Exception as e:
-        raise RuntimeError(f"读取私聊用户失败: {e}") from e
+        label = "主动推送群" if mode == "group" else "私聊用户"
+        raise RuntimeError(f"读取{label}失败: {e}") from e
 
 
-def get_targets(mode, appid=""):
-    return (
-        get_full_access_groups(appid) if mode == "group" else get_private_users(appid)
-    )
+def get_full_access_groups(appid=""):
+    return get_targets("group", appid)
+
+
+def get_private_users(appid=""):
+    return get_targets("private", appid)
+
+
+def get_target_counts(bot, mode):
+    service = bot.log_service
+    sql = _target_sql(service, mode)
+    # 由当前机器人的框架连接提供实际路径，避免猜测日志目录或混用机器人。
+    databases = service.query_data("PRAGMA database_list")
+    path = next((db["file"] for db in databases if db["name"] == "main"), "")
+    if not path:
+        raise RuntimeError("无法读取当前机器人的目标数据库")
+    return store.get_target_counts(_bot_appid(bot), mode, path, sql)
 
 
 def list_bots():
@@ -206,6 +247,7 @@ async def send_to_test_target(mode, content, source="web"):
         return False, "没有可用的机器人"
     buttons = build_button_rows(cfg.get("buttons"))
     try:
+        await _send_pacers[_bot_appid(bot), mode].acquire(bot, mode, cfg["send_rate"])
         ok, data, _payload = await _send(bot, mode, target_id, content, buttons)
     except Exception as e:
         ok, data = False, {"message": f"发送异常: {e}"}
@@ -223,19 +265,17 @@ def get_broadcast_status(mode="group"):
     elapsed = (
         max((finished_at or time.monotonic()) - started_at, 0.0) if started_at else 0.0
     )
-    done = job.get("done", 0)
-    per_second = done / elapsed if elapsed else 0.0
-    status = {
-        **job,
+    # N 次实际发送之间有 N-1 个间隔。跳过的目标和首条之前的准备时间不参与计算。
+    span = job["_last_send_at"] - job["_first_send_at"]
+    per_second = (job["_attempts"] - 1) / span if span > 0 else 0.0
+    return {
+        **{key: value for key, value in job.items() if not key.startswith("_")},
         "failed": [dict(item) for item in job.get("failed") or []],
         "error_stats": [dict(item) for item in job.get("error_stats") or []],
         "elapsed": round(elapsed, 1),
         "average_per_second": round(per_second, 2),
         "average_per_minute": round(per_second * 60, 2),
     }
-    status.pop("_started_at", None)
-    status.pop("_finished_at", None)
-    return status
 
 
 def start_broadcast(mode, content, source="web", continue_only=False):
@@ -434,8 +474,10 @@ async def _broadcast(
                     "skipped": skipped,
                     "failed": [],
                 }
-        interval = min(max(float(cfg.get("interval", 0.5) or 0), 0.1), 10)
-        concurrency = min(max(int(cfg.get("concurrency", 20) or 1), 1), 100)
+        send_rate = cfg["send_rate"]
+        pacer = _send_pacers[resolved_appid, mode]
+        # 容纳一秒内发出的请求，另留一个协程排队等候下一次发送。
+        workers_needed = 1 + send_rate // store.RATE_LIMITS[mode].period_seconds
         progress_every = max(int(progress_every or 1), 1)
         buttons = build_button_rows(cfg.get("buttons"))
         ok_count = 0
@@ -444,18 +486,6 @@ async def _broadcast(
         completed = 0
         fatal_error = ""
         target_iter = iter(targets)
-        rate_lock = asyncio.Lock()
-        next_launch = asyncio.get_running_loop().time()
-
-        async def wait_launch_slot():
-            nonlocal next_launch
-            async with rate_lock:
-                now = asyncio.get_running_loop().time()
-                wait = next_launch - now
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                    now = asyncio.get_running_loop().time()
-                next_launch = max(next_launch + interval, now)
 
         async def report_progress(*, advance=False):
             nonlocal completed
@@ -473,15 +503,20 @@ async def _broadcast(
                 target_id = next(target_iter, None)
                 if target_id is None:
                     return
-                await wait_launch_slot()
-                if fatal_error:
-                    return
                 try:
-                    if not await _still_eligible(bot, mode, target_id):
+                    launched_at = await pacer.acquire(bot, mode, send_rate, target_id)
+                    if fatal_error:
+                        return
+                    if launched_at is None:
                         # 排队期间退群、删除好友或关闭推送，未向平台发起请求。
                         skipped += 1
                         await report_progress(advance=True)
                         continue
+                    job = _job_status[mode]
+                    if not job["_attempts"]:
+                        job["_first_send_at"] = launched_at
+                    job["_last_send_at"] = launched_at
+                    job["_attempts"] += 1
                     ok, data, _payload = await _send(
                         bot, mode, target_id, content, buttons
                     )
@@ -525,7 +560,7 @@ async def _broadcast(
         await report_progress()
         workers = [
             asyncio.create_task(worker())
-            for _ in range(min(concurrency, len(targets)))
+            for _ in range(min(workers_needed, len(targets)))
         ]
         try:
             await asyncio.gather(*workers)

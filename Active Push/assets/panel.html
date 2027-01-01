@@ -53,6 +53,7 @@ try{
     <header class="topbar"><div class="heading"><button class="icon-btn push-menu" id="push-menu" type="button" aria-label="打开模板列表" aria-expanded="false">☰</button><div><h1 id="hero-title">群聊主动推送</h1><p id="hero-sub">选择模板，编辑并预览推送消息</p></div></div><div class="hero-actions"><span class="mode-badge" id="mode-badge">群聊推送</span><button class="btn" id="mode-switch" onclick="switchMode()" type="button">切换到私聊推送</button></div></header>
     <div class="content push-scroll">
       <div class="stats"><div class="stat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v12H9l-5 4V5Z"/></svg></div><div><div class="n" id="st-targets">—</div><div class="l" id="st-target-label">可推送群数</div></div></div><div class="stat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></div><div><div class="n" id="st-sent">—</div><div class="l">已推送记录</div></div></div><div class="stat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><div><div class="n" id="st-pending">—</div><div class="l">等待继续推送</div></div></div><div class="stat"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/></svg></div><div><div class="n" id="st-bots">—</div><div class="l">可用机器人</div></div></div></div>
+      <div id="stats-error" role="status" hidden><span id="stats-message"></span> <button type="button" class="btn-link" onclick="refreshPanel()">重试</button></div>
       <section class="card composer" aria-labelledby="content-title">
         <div class="compose-head"><h3 id="content-title">群聊发送内容 <span class="hint">选择左侧模板，或从一条新消息开始</span></h3></div>
         <div class="template-toolbar"><label for="template-name">模板名称</label><input id="template-name" maxlength="80" placeholder="输入模板名称" autocomplete="off" aria-label="模板名称"><button class="btn" type="button" id="template-save" onclick="saveTemplate()">保存为模板</button><button class="btn btn-delete" type="button" id="template-delete" onclick="deleteTemplate()" disabled>删除模板</button><span class="spacer"></span><button class="btn btn-soft" type="button" onclick="newMessage()">新建消息</button></div>
@@ -66,8 +67,20 @@ try{
         </div>
         <div class="compose-footer"><div class="actions"><button class="btn" id="btn-test" onclick="testSend()" type="button">测试发送</button><button class="btn btn-warning" id="btn-continue" onclick="broadcast(true)" type="button">继续推送</button><button class="btn btn-accent" id="btn-push" onclick="broadcast(false)" type="button">全部发送</button></div><div class="result" id="send-result" role="status"></div></div>
       </section>
-      <details class="card settings-card" open><summary><h3>推送设置</h3><span class="hint">机器人与发送节奏</span></summary><div class="settings-body"><div class="row"><div class="field" style="flex:2"><label id="test-label" for="test_target">测试群 openid</label><input id="test_target" autocomplete="off"></div><div class="field"><label for="push_appid">推送机器人</label><select id="push_appid" onchange="renderPreview()"></select></div><div class="field"><label for="interval">启动间隔（秒）</label><input id="interval" type="number" min="0.1" max="10" step="0.1"></div><div class="field"><label for="concurrency">异步并发数</label><input id="concurrency" type="number" min="1" max="100" step="1"></div><button class="btn" id="btn-save" onclick="saveMode()" type="button">保存设置</button></div><p class="hint" id="settings-hint"></p><div class="hint">群聊与私聊可同时推送；继续推送会跳过已记录的目标。</div></div></details>
-      <section class="card"><div class="records-head"><h3>已推送记录 <span class="hint">仅记录全部发送 / 继续推送中成功送达的目标</span></h3><div class="records-tools"><input class="record-search" id="record-search" type="search" placeholder="搜索目标或内容…" aria-label="搜索推送记录" oninput="renderStats()"><button class="btn btn-soft btn-delete" id="btn-clear" onclick="clearRecords()" type="button">删除已推送记录</button></div></div><div id="rec-table"></div></section>
+      <details class="card settings-card" open>
+        <summary><h3>推送设置</h3><span class="hint">机器人与发送频率</span></summary>
+        <div class="settings-body">
+          <div class="row">
+            <div class="field" style="flex:2"><label id="test-label" for="test_target">测试群 openid</label><input id="test_target" autocomplete="off"></div>
+            <div class="field"><label for="push_appid">推送机器人</label><select id="push_appid" onchange="renderPreview();refreshPanel()"></select></div>
+            <div class="field"><label id="rate-label" for="send_rate">每分钟发送群数（1–60）</label><input id="send_rate" type="number" min="1" step="1" required inputmode="numeric"></div>
+            <button class="btn" id="btn-save" onclick="saveMode()" type="button">保存设置</button>
+          </div>
+          <p class="hint" id="settings-hint"></p>
+          <div class="hint">群聊与私聊独立限速，可同时推送。系统按频率自动调整并发，继续推送会跳过已记录的目标。</div>
+        </div>
+      </details>
+      <section class="card" id="records-card"><div class="records-head"><h3>已推送记录 <span class="hint">显示最近 200 条成功送达的记录，测试发送除外</span></h3><div class="records-tools"><input class="record-search" id="record-search" type="search" placeholder="搜索目标或内容…" aria-label="搜索推送记录" oninput="if(panelRecords)renderRecords(panelRecords)"><button class="btn btn-soft btn-delete" id="btn-clear" onclick="clearRecords()" type="button">删除已推送记录</button></div></div><div id="rec-table"></div></section>
     </div>
   </main>
 </div><div id="toast" role="status"></div><script>
@@ -78,18 +91,20 @@ const META={
   group:{
     title:'群聊主动推送',badge:'群聊推送',next:'切换到私聊推送',targetLabel:'可推送群数',
     testLabel:'测试群 openid',placeholder:'输入用于试发的群 openid',
-    hint:'目标为当前机器人可主动推送的群聊；可先填写测试群进行试发',
+    rateLabel:'每分钟发送群数',maxRate:60,
+    hint:'只向允许主动推送的群聊发送。每分钟最多 60 个群，至少间隔 1 秒。测试发送也计入限额。',
     sub:'选择消息模板，编辑内容与按钮，预览后发送到群聊。'
   },
   private:{
     title:'私聊主动推送',badge:'私聊推送',next:'切换到群聊推送',targetLabel:'可推送好友数',
     testLabel:'测试用户 openid',placeholder:'输入用于试发的用户 openid',
-    hint:'仅向当前机器人已开启推送的好友发送。好友默认开启推送。',
+    rateLabel:'每秒发送人数',maxRate:10,
+    hint:'只向已开启推送的好友发送。每秒最多 10 人，测试发送也计入限额。',
     sub:'选择消息模板，编辑内容与按钮，预览后发送给私聊用户。'
   }
 };
 let mode='group';
-let data={config:{group:{},private:{}},stats:{group:{},private:{}},bots:[]};
+let data={config:{group:{},private:{}},bots:[]};
 let jobs={group:{state:'idle',mode:'group'},private:{state:'idle',mode:'private'}};
 const modeResults={group:null,private:null};
 const pendingActions={group:new Set(),private:new Set()};
@@ -154,29 +169,71 @@ function captureCurrent(){
     ...data.config[mode],
     test_target:$('test_target').value.trim(),
     push_appid:$('push_appid').value,
-    interval:Number($('interval').value||0.5),
-    concurrency:Number($('concurrency').value||20),
+    send_rate:$('send_rate').value===''?'':$('send_rate').valueAsNumber,
     buttons:parsed.ok?parsed.value:(data.config[mode].buttons||[]),
     content:$('content').value
   };
 }
-function renderStats(){
-  const stats=data.stats[mode]||{};
-  $('st-targets').textContent=stats.target_count??0;$('st-sent').textContent=stats.sent_count??0;$('st-pending').textContent=stats.pending_count??0;$('st-bots').textContent=(data.bots||[]).length;
-  renderRecords(stats.records||[]);
+let panelVersion=0,panelRecords=null,recordsVisible=false,loadingRecords=false;
+function panelQuery(){
+  return '?mode='+mode+'&appid='+encodeURIComponent($('push_appid').value);
+}
+function renderStats(stats={}){
+  $('st-targets').textContent=stats.target_count??'—';
+  $('st-sent').textContent=stats.sent_count??'—';
+  $('st-pending').textContent=stats.pending_count??'—';
+  $('st-bots').textContent=(data.bots||[]).length;
+}
+async function loadRecords(){
+  if(!panelVersion||panelRecords||loadingRecords)return;
+  const version=panelVersion;
+  loadingRecords=true;
+  try{
+    const result=await api('/records'+panelQuery());
+    if(version!==panelVersion)return;
+    if(!result.success)throw new Error(result.message);
+    panelRecords=result.data;
+    renderRecords(panelRecords);
+  }catch(error){
+    if(version===panelVersion)$('rec-table').innerHTML='<div class="empty">记录加载失败，<button class="btn-link" type="button" onclick="loadRecords()">重试</button></div>';
+  }finally{if(version===panelVersion)loadingRecords=false}
+}
+if('IntersectionObserver' in window){
+  new IntersectionObserver(([entry])=>{
+    recordsVisible=entry.isIntersecting;
+    if(recordsVisible)loadRecords();
+  },{root:document.querySelector('.push-scroll'),rootMargin:'120px 0px'}).observe($('records-card'));
+}else recordsVisible=true;
+async function refreshPanel(){
+  // 切换机器人或模式后，忽略前一次请求的迟到结果，保留正在编辑的正文。
+  const version=++panelVersion;
+  renderStats();$('stats-error').hidden=true;
+  panelRecords=null;loadingRecords=false;
+  $('rec-table').innerHTML='<div class="empty">正在加载推送记录…</div>';
+  if(recordsVisible)loadRecords();
+  try{
+    const result=await api('/stats'+panelQuery());
+    if(version!==panelVersion)return;
+    if(!result.success)throw new Error(result.message);
+    renderStats(result.data);
+  }catch(error){
+    if(version!==panelVersion)return;
+    $('stats-message').textContent=error.message||'统计加载失败';
+    $('stats-error').hidden=false;
+  }
 }
 function render(){
-  const meta=META[mode],cfg=data.config[mode]||{},stats=data.stats[mode]||{};
+  const meta=META[mode],cfg=data.config[mode]||{};
   $('hero-title').textContent=meta.title;$('hero-sub').textContent=meta.sub;$('mode-badge').textContent=meta.badge;
   $('mode-switch').textContent=meta.next;$('st-target-label').textContent=meta.targetLabel;$('settings-hint').textContent=meta.hint;
   $('test-label').textContent=meta.testLabel;$('test_target').placeholder=meta.placeholder;$('content-title').innerHTML=(mode==='group'?'群聊消息':'私聊消息')+' <span class="hint">群聊与私聊内容分别保存</span>';
-  renderStats();
-  $('test_target').value=cfg.test_target||'';$('interval').value=cfg.interval??0.5;$('concurrency').value=cfg.concurrency??20;$('content').value=cfg.content||'';
+  $('rate-label').textContent=meta.rateLabel+'（1–'+meta.maxRate+'）';
+  $('send_rate').max=meta.maxRate;$('send_rate').value=cfg.send_rate??meta.maxRate;
+  $('test_target').value=cfg.test_target||'';$('content').value=cfg.content||'';
   const buttons=Array.isArray(cfg.buttons)?cfg.buttons:[];$('btn_json').value=buttons.length?JSON.stringify(buttons,null,2):'';
-  renderBots(cfg.push_appid||'');updateCount();$('send-result').className='result';
+  renderBots(cfg.push_appid||'');updateCount();$('send-result').className='result';refreshPanel();
   if(isJobActive(jobs[mode]))showBroadcastResult(mode);
   else if(modeResults[mode])showResult(modeResults[mode]);
-  else if(stats.error)showResult({success:false,message:stats.error});
   else showBroadcastResult(mode);
   updateButtons();renderTemplates();
   document.querySelectorAll('[data-mode]').forEach(button=>button.classList.toggle('active',button.dataset.mode===mode));
@@ -188,17 +245,12 @@ async function load(){
   if(!result.success)return toast(result.message||'加载失败');
   data=result.data||data;jobs={...jobs,...data.jobs};render();
 }
-async function refreshStats(){
-  const result=await api('/config');
-  if(!result.success){toast(result.message||'加载失败');return false}
-  data.stats=result.data?.stats||data.stats;data.bots=result.data?.bots||data.bots;renderStats();
-  return true;
-}
 function scheduleBroadcastStatus(delay=1000){clearTimeout(broadcastTimer);broadcastTimer=setTimeout(pollBroadcastStatus,delay)}
 function formatRate(value){const rate=Number(value||0);return rate>=100?rate.toFixed(0):rate>=10?rate.toFixed(1):rate.toFixed(2)}
 function broadcastStats(job){
   const done=job.done||0,total=job.total||0,success=job.success||0,failed=job.failed_count||0;
-  return `${done}/${total||'…'}，成功 ${success}，失败 ${failed}，跳过 ${job.skipped||0}，平均 ${formatRate(job.average_per_second)} 条/秒 · ${formatRate(job.average_per_minute)} 条/分钟`;
+  const rate=job.mode==='group'?formatRate(job.average_per_minute)+' 群/分钟':formatRate(job.average_per_second)+' 人/秒';
+  return `${done}/${total||'…'}，成功 ${success}，失败 ${failed}，跳过 ${job.skipped||0}`+(job.average_per_second>0?'，平均 '+rate:'');
 }
 function showBroadcastResult(targetMode){
   const job=jobs[targetMode];
@@ -219,7 +271,7 @@ async function pollBroadcastStatus(){
     if(isJobActive(job))showBroadcastResult(targetMode);
     else if(['completed','failed','cancelled'].includes(job.state)&&(previous?.job_id!==job.job_id||previous?.state!==job.state||!modeResults[targetMode])){
       showBroadcastResult(targetMode);
-      await refreshStats();
+      refreshPanel();
     }
   }catch(error){
     // 短暂断网后继续查询，保留当前模式的进度及尚未保存的内容。
@@ -229,6 +281,11 @@ async function pollBroadcastStatus(){
 }
 async function saveMode(silent=false){
   const parsed=parseButtons();if(!parsed.ok){toast(parsed.message);return false}
+  const rate=$('send_rate'),meta=META[mode];
+  if(!rate.checkValidity()){
+    rate.closest('details').open=true;rate.focus();
+    toast(`${meta.rateLabel}必须是 1 到 ${meta.maxRate} 之间的整数`);return false;
+  }
   captureCurrent();
   const targetMode=mode;
   const {templates: savedTemplates,...settings}=data.config[mode];
@@ -265,9 +322,14 @@ async function broadcast(continueOnly){
   const targetMode=mode,action=continueOnly?'continue':'push';
   setActionBusy(targetMode,action,true);
   try{
-    if(!await saveMode(true)||!await refreshStats())return;
-    const stats=data.stats[targetMode]||{},meta=META[targetMode];
-    const count=continueOnly?(stats.pending_count??0):(stats.target_count??0);
+    if(!await saveMode(true))return;
+    // 以刚保存的机器人重新核对人数，不能用未完成的首屏统计或旧的待推送数。
+    const current=await api('/stats?mode='+targetMode);
+    if(!current.success)return toast(current.message||'读取推送数量失败');
+    if(mode!==targetMode||$('push_appid').value!==data.config[targetMode].push_appid)return;
+    const stats=current.data,meta=META[targetMode];
+    renderStats(stats);
+    const count=continueOnly?stats.pending_count:stats.target_count;
     const label=continueOnly?'继续推送':'全部发送';
     if(!confirm(`确认${label}到 ${count} 个${meta.targetLabel.replace('数','')}？`))return;
     const result=await api('/broadcast','POST',{mode:targetMode,content,continue_only:continueOnly});
@@ -279,11 +341,11 @@ async function broadcast(continueOnly){
 async function clearRecords(){
   const targetMode=mode;setActionBusy(targetMode,'clear',true);
   try{
-    if(!await saveMode(true)||!await refreshStats())return;
+    if(!await saveMode(true)||mode!==targetMode||$('push_appid').value!==data.config[targetMode].push_appid)return;
     if(!confirm(`确认删除${META[targetMode].badge}当前机器人下的全部已推送记录？删除后继续推送会重新发送所有目标。`))return;
     const result=await api('/records/clear','POST',{mode:targetMode});
     toast(result.message||'操作完成');
-    if(result.success)await refreshStats();
+    if(result.success&&mode===targetMode)refreshPanel();
   }finally{setActionBusy(targetMode,'clear',false)}
 }
 load().then(pollBroadcastStatus).catch(error=>toast("加载失败："+error.message));

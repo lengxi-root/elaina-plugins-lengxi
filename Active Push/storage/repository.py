@@ -2,12 +2,15 @@
 
 import asyncio
 import json
+import math
 import os
 import sqlite3
 import threading
 from copy import deepcopy
 from datetime import datetime
 from itertools import islice
+from pathlib import Path
+from typing import NamedTuple
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _DATA_DIR = os.path.join(ROOT_DIR, "data")
@@ -20,18 +23,27 @@ _lock = threading.Lock()
 _db_lock = threading.Lock()
 _db_connection = None
 
+
+class RateLimit(NamedTuple):
+    period_seconds: int
+    maximum: int
+
+
+RATE_LIMITS = {
+    "group": RateLimit(period_seconds=60, maximum=60),
+    "private": RateLimit(period_seconds=1, maximum=10),
+}
+
 _MODE_DEFAULTS = {
     "test_target": "",
     "push_appid": "",
-    "interval": 0.5,
-    "concurrency": 20,
     "buttons": [],
     "content": "",
     "templates": [],
 }
 _CONFIG_DEFAULTS = {
-    "group": dict(_MODE_DEFAULTS),
-    "private": dict(_MODE_DEFAULTS),
+    mode: {**_MODE_DEFAULTS, "send_rate": limit.maximum}
+    for mode, limit in RATE_LIMITS.items()
 }
 
 
@@ -79,27 +91,39 @@ def normalize_templates(value):
     return templates
 
 
+def _read_send_rate(mode, settings):
+    """旧版按秒保存启动间隔，读取时换算为当前模式每个周期的目标数。"""
+    limit = RATE_LIMITS[mode]
+    rate = settings.get("send_rate")
+    if type(rate) is int:
+        return min(max(rate, 1), limit.maximum)
+    if "send_rate" not in settings and "interval" in settings:
+        try:
+            interval = float(settings["interval"])
+        except (TypeError, ValueError, OverflowError):
+            return limit.maximum
+        if math.isfinite(interval) and interval > 0:
+            rate = int(limit.period_seconds / max(interval, 0.1))
+            return min(max(rate, 1), limit.maximum)
+    return limit.maximum
+
+
 def _normalize_config(raw):
     raw = raw if isinstance(raw, dict) else {}
     cfg = deepcopy(_CONFIG_DEFAULTS)
+    if not isinstance(raw.get("group"), dict):
+        # 最早的配置只支持群聊，字段直接放在顶层。
+        group = {key: raw[key] for key in ("push_appid", "interval", "buttons") if key in raw}
+        group["test_target"] = raw.get("test_group", "")
+        raw = {**raw, "group": group}
     for mode in cfg:
         value = raw.get(mode)
-        if isinstance(value, dict):
-            for key in _MODE_DEFAULTS:
-                if key in value:
-                    cfg[mode][key] = value[key]
-
-    if not isinstance(raw.get("group"), dict):
-        legacy_map = {
-            "test_group": "test_target",
-            "push_appid": "push_appid",
-            "interval": "interval",
-            "buttons": "buttons",
-        }
-        for old_key, new_key in legacy_map.items():
-            if old_key in raw:
-                cfg["group"][new_key] = raw[old_key]
-    for mode in cfg:
+        if not isinstance(value, dict):
+            continue
+        for key in _MODE_DEFAULTS:
+            if key in value:
+                cfg[mode][key] = value[key]
+        cfg[mode]["send_rate"] = _read_send_rate(mode, value)
         try:
             cfg[mode]["templates"] = normalize_templates(cfg[mode]["templates"])
         except ValueError:
@@ -124,12 +148,17 @@ def save_config(mode, updates):
     with _lock:
         cfg = _normalize_config(_read_json(_CONFIG_FILE, {}))
         if isinstance(updates, dict):
-            for key in _MODE_DEFAULTS:
+            for key in cfg[mode]:
                 if key in updates:
-                    cfg[mode][key] = (
-                        normalize_templates(updates[key])
-                        if key == "templates" else updates[key]
-                    )
+                    value = updates[key]
+                    if key == "templates":
+                        value = normalize_templates(value)
+                    elif key == "send_rate":
+                        maximum = RATE_LIMITS[mode].maximum
+                        if type(value) is not int or not 1 <= value <= maximum:
+                            label = "每分钟发送群数" if mode == "group" else "每秒发送人数"
+                            raise ValueError(f"{label}必须是 1 到 {maximum} 之间的整数")
+                    cfg[mode][key] = value
         _write_json(_CONFIG_FILE, cfg)
         return cfg
 
@@ -275,20 +304,33 @@ def get_sent_records(appid, target_type, limit=_MAX_RECORDS):
         conn.close()
 
 
-def get_sent_state(appid, target_type, target_ids, limit=_MAX_RECORDS):
-    """一个读快照内获取统计与近期记录，内存开销只与当前目标和显示条数有关。"""
-    conn = _connect()
+def get_target_counts(appid, target_type, data_path, target_sql):
+    """在独立只读连接中统计两个库的交集，面板无需加载或排序所有 openid。"""
+    data_uri = Path(data_path).resolve().as_uri() + "?mode=ro"
+    history_uri = Path(_DB_FILE).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(data_uri, uri=True, timeout=5)
     try:
+        conn.execute("ATTACH DATABASE ? AS history", (history_uri,))
         conn.execute("BEGIN")
+        params = (appid, target_type)
         sent_count = conn.execute(
-            "SELECT COUNT(*) FROM sent_targets WHERE appid=? AND target_type=?",
-            (appid, target_type),
+            "SELECT COUNT(*) FROM history.sent_targets WHERE appid=? AND target_type=?",
+            params,
         ).fetchone()[0]
-        matched = _sent_target_ids(conn, appid, target_type, target_ids)
+        target_count = conn.execute(f"SELECT COUNT(*) FROM ({target_sql})").fetchone()[0]
+        matched = 0
+        if sent_count and target_count:
+            # 退群、删除好友、关闭推送的历史记录仍展示，但不能抵扣当前待发送数。
+            matched = conn.execute(
+                f"SELECT COUNT(*) FROM ({target_sql}) AS t "
+                "JOIN history.sent_targets AS s ON s.target_id=t.target_id "
+                "WHERE s.appid=? AND s.target_type=?",
+                params,
+            ).fetchone()[0]
         return {
+            "target_count": target_count,
             "sent_count": sent_count,
-            "pending_count": sum(target_id not in matched for target_id in target_ids),
-            "records": _sent_records(conn, appid, target_type, limit),
+            "pending_count": target_count - matched,
         }
     finally:
         conn.close()

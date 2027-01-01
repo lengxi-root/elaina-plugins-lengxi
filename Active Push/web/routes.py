@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 
 from aiohttp import web
 
@@ -45,47 +46,49 @@ def _mode(value):
     return value if value in _MODES else ""
 
 
-def _mode_state(mode, cfg):
-    mode_cfg = cfg[mode]
-    bot = push._get_bot(mode_cfg.get("push_appid", ""))
-    appid = push._bot_appid(bot) if bot else ""
-    error = "" if bot else "所选机器人未启动或不存在"
-    try:
-        targets = push.get_targets(mode, mode_cfg.get("push_appid", ""))
-    except RuntimeError as e:
-        targets = []
-        error = str(e)
-    sent_state = (
-        store.get_sent_state(appid, mode, targets)
-        if appid
-        else {"sent_count": 0, "pending_count": len(targets), "records": []}
-    )
-    return {
-        "error": error,
-        "target_count": len(targets),
-        **sent_state,
-    }
-
-
 async def api_get_config(request):
+    """首屏只读取编辑器所需的数据，不等待群或好友统计。"""
     cfg = await asyncio.to_thread(store.get_config)
-    group_state, private_state = await asyncio.gather(
-        asyncio.to_thread(_mode_state, "group", cfg),
-        asyncio.to_thread(_mode_state, "private", cfg),
-    )
     return _ok(
         {
             "config": cfg,
             "bots": push.list_bots(),
-            "stats": {
-                "group": group_state,
-                "private": private_state,
-            },
             "jobs": {
                 mode: push.get_broadcast_status(mode) for mode in ("group", "private")
             },
         }
     )
+
+
+async def _panel_data(request, *, records=False):
+    mode = _mode(request.query.get("mode"))
+    if not mode:
+        return _fail("推送模式错误", status=400)
+    appid = request.query.get("appid")
+    if appid is None:
+        cfg = await asyncio.to_thread(store.get_mode_config, mode)
+        appid = cfg.get("push_appid", "")
+    bot = push._get_bot(appid)
+    if bot is None:
+        return _fail("所选机器人未启动或不存在")
+    try:
+        if records:
+            rows = await asyncio.to_thread(store.get_sent_records, push._bot_appid(bot), mode)
+            return _ok(rows)
+        return _ok(await asyncio.to_thread(push.get_target_counts, bot, mode))
+    except RuntimeError as exc:
+        return _fail(str(exc))
+    except (sqlite3.Error, OSError) as exc:
+        push.log.warning(f"读取{mode}推送面板数据失败: {exc}")
+        return _fail("推送数据暂时不可用，请稍后重试")
+
+
+async def api_get_stats(request):
+    return await _panel_data(request)
+
+
+async def api_get_records(request):
+    return await _panel_data(request, records=True)
 
 
 async def api_save_config(request):
@@ -104,16 +107,10 @@ async def api_save_config(request):
         updates["test_target"] = target_id
     if "push_appid" in data:
         updates["push_appid"] = str(data["push_appid"] or "").strip()
-    if "interval" in data:
-        try:
-            updates["interval"] = min(max(float(data["interval"]), 0.1), 10)
-        except (TypeError, ValueError):
-            return _fail("发送间隔必须为数字")
-    if "concurrency" in data:
-        try:
-            updates["concurrency"] = min(max(int(data["concurrency"]), 1), 100)
-        except (TypeError, ValueError):
-            return _fail("并发数必须为整数")
+    if "send_rate" in data:
+        updates["send_rate"] = data["send_rate"]
+    elif "interval" in data or "concurrency" in data:
+        return _fail("发送频率设置已更新，请刷新面板后重试", status=400)
     if "buttons" in data:
         btns = data["buttons"]
         if btns in (None, ""):
@@ -124,11 +121,11 @@ async def api_save_config(request):
     if "content" in data:
         updates["content"] = str(data["content"] or "")
     if "templates" in data:
-        try:
-            updates["templates"] = store.normalize_templates(data["templates"])
-        except ValueError as error:
-            return _fail(str(error), status=400)
-    await asyncio.to_thread(store.save_config, mode, updates)
+        updates["templates"] = data["templates"]
+    try:
+        await asyncio.to_thread(store.save_config, mode, updates)
+    except ValueError as error:
+        return _fail(str(error), status=400)
     return _ok(message="已保存")
 
 
@@ -187,6 +184,8 @@ async def api_clear_records(request):
 
 def register_routes():
     register_route("GET", API_PREFIX + "/config", api_get_config)
+    register_route("GET", API_PREFIX + "/stats", api_get_stats)
+    register_route("GET", API_PREFIX + "/records", api_get_records)
     register_route("POST", API_PREFIX + "/save", api_save_config)
     register_route("POST", API_PREFIX + "/test", api_test_send)
     register_route("POST", API_PREFIX + "/broadcast", api_broadcast)
